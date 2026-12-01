@@ -1,0 +1,6 @@
+[
+  {"id":"personne-debout","name":"Personnage debout","category":"personnages","file":"assets/svg/personnages/debout.svg","realHeight":1.75,"viewType":"Élévation","tags":["humain","debout","silhouette"]},
+  {"id":"personne-marche","name":"Personnage en marche","category":"personnages","file":"assets/svg/personnages/marche.svg","realHeight":1.72,"viewType":"Élévation","tags":["humain","marche","silhouette"]},
+  {"id":"arbre-elevation","name":"Arbre en élévation","category":"arbres","file":"assets/svg/arbres/arbre.svg","realHeight":6.5,"species":"Arbre feuillu","viewType":"Élévation","tags":["végétation","arbre","feuillu"]},
+  {"id":"arbuste","name":"Arbuste libre","category":"nature","file":"assets/svg/nature/arbuste.svg","realHeight":1.2,"viewType":"Élévation","tags":["végétation","arbuste","feuillage"]}
+]
