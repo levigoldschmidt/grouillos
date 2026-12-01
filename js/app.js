@@ -1,12 +1,21 @@
-import { vectorize } from './vectorizer.js';
+import { importOrVectorize } from './vectorizer.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
 
 const $ = selector => document.querySelector(selector);
 const categories = { tous: 'Tous les éléments', personnages: 'Personnages', arbres: 'Arbres', nature: 'Nature', feuilles: 'Feuilles', mobilier: 'Mobilier' };
-const state = { items: [], category: 'tous', query: '', scale: 100, selected: null, traced: null, renderUrls: [] };
+const state = { items: [], category: 'tous', query: '', scale: 100, selected: null, traced: null, renderUrls: [], heightOverrides: new Map() };
 const formatter = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 });
 const fmt = value => formatter.format(value);
 const svgNS = 'http://www.w3.org/2000/svg';
+const bucket = 'svg-files';
+const maxSvgBytes = 500000;
+const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const loadStatus = { local: '', cloud: '' };
 let toastTimer;
+
+function updateLoadStatus() {
+  $('#cloud-status').textContent = Object.values(loadStatus).filter(Boolean).join(' ');
+}
 
 function notify(message) {
   const toast = $('#toast');
@@ -19,15 +28,21 @@ function notify(message) {
 function parseSvg(source) {
   const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
   const svg = doc.documentElement;
-  if (svg.localName !== 'svg' || doc.querySelector('parsererror')) throw new Error('SVG invalide.');
+  if (svg.localName !== 'svg' || svg.namespaceURI !== svgNS || doc.querySelector('parsererror')) throw new Error('SVG invalide.');
+  if (doc.doctype) throw new Error('Les déclarations DOCTYPE ne sont pas autorisées dans les SVG.');
   const box = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
   if (box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0) {
     throw new Error('Le SVG doit posséder un viewBox valide.');
   }
-  if (svg.querySelector('script, foreignObject, iframe, object, embed')) throw new Error('Le SVG contient un élément non autorisé.');
+  if (svg.querySelector('script, foreignObject, iframe, object, embed, image, style, animate, animateMotion, animateTransform, set, discard')) throw new Error('Le SVG contient un élément actif ou externe non autorisé.');
   for (const element of [svg, ...svg.querySelectorAll('*')]) {
     for (const attribute of [...element.attributes]) {
-      if (/^on/i.test(attribute.name) || /^(href|xlink:href)$/i.test(attribute.name) && !attribute.value.startsWith('#')) {
+      const value = attribute.value;
+      const urls = [...value.matchAll(/url\s*\(\s*(['"]?)(.*?)\1\s*\)/gi)];
+      if (/^on/i.test(attribute.name) || /^xml:base$/i.test(attribute.name) ||
+          /^(href|xlink:href)$/i.test(attribute.name) && !/^#[\w:.-]+$/.test(value) ||
+          /(?:javascript:|@import|expression\s*\(|\\)/i.test(value) ||
+          /url\s*\(/i.test(value) && (!urls.length || urls.some(match => !/^#[\w:.-]+$/.test(match[2])))) {
         throw new Error('Le SVG contient une référence ou un événement non autorisé.');
       }
     }
@@ -37,6 +52,7 @@ function parseSvg(source) {
 
 function prepareSvg(source, height, scale) {
   const { doc, svg, box } = parseSvg(source);
+  svg.querySelectorAll(':scope > [data-grouillos-background="true"]').forEach(element => element.remove());
   const outline = svg.querySelector(':scope > [data-outline="true"]');
   let background;
   if (outline) {
@@ -54,6 +70,7 @@ function prepareSvg(source, height, scale) {
     background.setAttribute('height', box[3]);
     background.setAttribute('fill', '#FFFFFF');
   }
+  background.setAttribute('data-grouillos-background', 'true');
   svg.insertBefore(background, svg.firstChild);
   svg.setAttribute('xmlns', svgNS);
   svg.setAttribute('width', `${height * 1000 / scale * box[2] / box[3]}mm`);
@@ -125,7 +142,7 @@ function render() {
   refreshCategories();
   const query = state.query.trim().toLocaleLowerCase('fr');
   const items = state.items.filter(item => (state.category === 'tous' || item.category === state.category) &&
-    [item.name, categories[item.category], item.species, item.viewType, ...(item.tags || [])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query));
+    [item.name, categories[item.category], item.species, item.viewType, item.author, ...(item.tags || [])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query));
   $('#gallery-title').textContent = categories[state.category];
   $('#breadcrumb').textContent = categories[state.category].toUpperCase();
   $('#result-count').textContent = `${String(items.length).padStart(2, '0')} ÉLÉMENT${items.length === 1 ? '' : 'S'}`;
@@ -186,6 +203,7 @@ function renderDetail() {
   $('#detail-title').textContent = item.name;
   $('#detail-tags').textContent = [item.species, ...(item.tags || [])].filter(Boolean).join(' / ');
   $('#detail-category-value').textContent = categories[item.category];
+  $('#detail-author').textContent = item.author || 'Non renseigné';
   $('#detail-view').textContent = item.viewType || 'Non renseignée';
   $('#detail-width').textContent = `${fmt(item.realHeight * prepared.ratio)} m`;
   $('#detail-plan').textContent = `${fmt(item.realHeight * 1000 / state.scale * prepared.ratio)} × ${fmt(item.realHeight * 1000 / state.scale)} mm (1:${state.scale})`;
@@ -200,13 +218,13 @@ function openDetail(item) {
 function formItem() {
   const form = $('#vector-form');
   if (!form.reportValidity()) return null;
-  if (!state.traced) { notify('Sélectionnez d’abord une image à vectoriser.'); return null; }
+  if (!state.traced) { notify('Sélectionnez d’abord un fichier SVG, PNG ou JPEG.'); return null; }
   const data = new FormData(form);
   const height = Number(data.get('height'));
   if (!Number.isFinite(height) || height <= 0) { notify('La hauteur doit être supérieure à zéro.'); return null; }
   const name = String(data.get('name')).trim();
   if (!name) { notify('Saisissez un nom pour cet élément.'); return null; }
-  return { id: crypto.randomUUID(), name, category: String(data.get('category')), realHeight: height, source: state.traced, viewType: 'Non renseignée', tags: ['vectorisé'] };
+  return { id: crypto.randomUUID(), name, category: String(data.get('category')), realHeight: height, author: String(data.get('author')).trim(), source: state.traced, viewType: 'Non renseignée', tags: [] };
 }
 
 $('#search').addEventListener('input', event => { state.query = event.target.value; render(); });
@@ -222,6 +240,7 @@ $('#detail-height').addEventListener('input', event => {
   const height = Number(event.target.value);
   if (event.target.validity.valid && Number.isFinite(height) && height > 0) {
     state.selected.realHeight = height;
+    state.heightOverrides.set(state.selected.id, height);
     render();
   }
 });
@@ -240,17 +259,21 @@ dropZone.addEventListener('keydown', event => { if (event.key === 'Enter' || eve
 for (const type of ['dragenter', 'dragover']) dropZone.addEventListener(type, event => { event.preventDefault(); dropZone.classList.add('over'); });
 for (const type of ['dragleave', 'drop']) dropZone.addEventListener(type, event => { event.preventDefault(); dropZone.classList.remove('over'); });
 dropZone.addEventListener('drop', event => loadImage(event.dataTransfer.files[0]));
-$('#image-file').addEventListener('change', event => loadImage(event.target.files[0]));
+$('#image-file').addEventListener('change', event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  loadImage(file);
+});
 let imageRequest = 0;
 async function loadImage(file) {
   if (!file) return;
   const request = ++imageRequest;
   state.traced = null;
-  $('#vector-preview').textContent = 'Vectorisation en cours…';
-  $('#vector-status').textContent = 'Analyse de l’image en cours.';
+  $('#vector-preview').textContent = 'Traitement en cours…';
+  $('#vector-status').textContent = 'Analyse du fichier en cours.';
   try {
     await new Promise(resolve => setTimeout(resolve, 20));
-    const source = await vectorize(file);
+    const source = await importOrVectorize(file);
     if (request !== imageRequest) return;
     const prepared = prepareSvg(source, 1, 100);
     state.traced = source;
@@ -261,7 +284,7 @@ async function loadImage(file) {
     img.onerror = () => URL.revokeObjectURL(url);
     img.src = url;
     $('#vector-preview').replaceChildren(img);
-    $('#vector-status').textContent = 'Image vectorisée. Le fond blanc couvre le rectangle de l’image.';
+    $('#vector-status').textContent = prepared.hasOutline ? 'Fichier prêt. Le fond blanc suit le contour indiqué.' : 'Fichier prêt. Le fond blanc couvre le rectangle du dessin.';
   } catch (error) {
     if (request !== imageRequest) return;
     console.error(error);
@@ -283,35 +306,137 @@ $('#vector-form').addEventListener('submit', event => {
 });
 $('#vector-download').addEventListener('click', () => { const item = formItem(); if (item) download(item); });
 
-async function initialize() {
-  try {
-    const response = await fetch('data/grouillos.json');
-    if (!response.ok) throw new Error(`Catalogue inaccessible (${response.status}).`);
-    const catalog = await response.json();
-    if (!Array.isArray(catalog)) throw new Error('Le catalogue doit être une liste.');
-    const results = await Promise.allSettled(catalog.map(async item => {
-      if (!item.id || !item.name || !categories[item.category] || item.category === 'tous' || !Number.isFinite(item.realHeight) || item.realHeight <= 0 || typeof item.file !== 'string') throw new Error('Entrée de catalogue invalide.');
-      const url = new URL(item.file, document.baseURI);
-      if (url.origin !== location.origin) throw new Error('Les SVG du catalogue doivent être locaux.');
-      const result = await fetch(url);
-      if (!result.ok) throw new Error(`${item.name} : fichier inaccessible (${result.status}).`);
-      const source = await result.text();
-      parseSvg(source);
-      return { ...item, source };
-    }));
-    state.items = results.filter(result => result.status === 'fulfilled').map(result => result.value);
-    const errors = results.filter(result => result.status === 'rejected');
-    if (errors.length) {
-      errors.forEach(result => console.error(result.reason));
-      notify(`${errors.length} élément(s) du catalogue n’ont pas pu être chargés. Consultez la console.`);
+function getClient() {
+  if (!supabaseClient) throw new Error('La bibliothèque Supabase est indisponible. Vérifiez votre connexion.');
+  return supabaseClient;
+}
+
+async function loadCloud() {
+  const data = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const result = await getClient().from('grouillos')
+      .select('id,created_at,name,category,real_height,svg_url,author,approved')
+      .order('created_at', { ascending: false }).order('id', { ascending: false })
+      .range(offset, offset + pageSize - 1);
+    if (result.error) throw new Error(`Lecture Supabase impossible : ${result.error.message}`);
+    data.push(...result.data);
+    if (result.data.length < pageSize) break;
+  }
+  const results = await Promise.allSettled(data.map(async row => {
+    const height = Number(row.real_height);
+    if (!row.id || !row.name || !categories[row.category] || row.category === 'tous' || !Number.isFinite(height) || height <= 0 || !row.svg_url) {
+      throw new Error('Contribution Supabase invalide.');
     }
-    render();
-  } catch (error) {
-    console.error(error);
-    $('#empty').hidden = false;
-    $('#empty').textContent = `Impossible de charger la bibliothèque : ${error.message}. Utilisez un serveur HTTP.`;
-    notify('Impossible de charger le catalogue.');
-    refreshCategories();
+    const url = new URL(row.svg_url);
+    if (url.origin !== new URL(SUPABASE_URL).origin || !url.pathname.startsWith(`/storage/v1/object/public/${bucket}/`)) {
+      throw new Error(`${row.name} : URL de stockage non autorisée.`);
+    }
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${row.name} : fichier inaccessible (${response.status}).`);
+    const source = await response.text();
+    parseSvg(source);
+    return { id: row.id, name: row.name, category: row.category, realHeight: state.heightOverrides.get(row.id) ?? height, author: row.author || '', source, origin: 'cloud', tags: [] };
+  }));
+  const errors = results.filter(result => result.status === 'rejected');
+  errors.forEach(result => console.error(result.reason));
+  state.items = [...results.filter(result => result.status === 'fulfilled').map(result => result.value), ...state.items.filter(item => item.origin !== 'cloud')];
+  loadStatus.cloud = errors.length ? `${errors.length} contribution(s) en ligne n’ont pas pu être chargées. Consultez la console.` : '';
+  updateLoadStatus();
+  render();
+}
+
+async function loadLocal() {
+  const response = await fetch('./data/grouillos.json');
+  if (!response.ok) throw new Error(`Catalogue inaccessible (${response.status}).`);
+  const catalog = await response.json();
+  if (!Array.isArray(catalog)) throw new Error('Le catalogue doit être une liste.');
+  const results = await Promise.allSettled(catalog.map(async item => {
+    if (!item.id || !item.name || !categories[item.category] || item.category === 'tous' || !Number.isFinite(item.realHeight) || item.realHeight <= 0 || typeof item.file !== 'string') throw new Error('Entrée de catalogue invalide.');
+    const url = new URL(item.file, document.baseURI);
+    if (url.origin !== location.origin) throw new Error('Les SVG du catalogue doivent être locaux.');
+    const result = await fetch(url);
+    if (!result.ok) throw new Error(`${item.name} : fichier inaccessible (${result.status}).`);
+    const source = await result.text();
+    parseSvg(source);
+    return { ...item, source, origin: 'local' };
+  }));
+  state.items = [...state.items.filter(item => item.origin !== 'local'), ...results.filter(result => result.status === 'fulfilled').map(result => result.value)];
+  const errors = results.filter(result => result.status === 'rejected');
+  if (errors.length) {
+    errors.forEach(result => console.error(result.reason));
+    notify(`${errors.length} élément(s) du catalogue n’ont pas pu être chargés. Consultez la console.`);
+  }
+  render();
+}
+
+async function publish(item) {
+  const client = getClient();
+  const svg = prepareSvg(item.source, item.realHeight, 100).text;
+  const blob = new Blob([svg], { type: 'image/svg+xml' });
+  if (blob.size > maxSvgBytes) throw new Error('Le SVG final dépasse la limite de 500 Ko.');
+  const path = `${item.id}.svg`;
+  const storage = client.storage.from(bucket);
+  const upload = await storage.upload(path, blob, { contentType: 'image/svg+xml', upsert: false });
+  if (upload.error) throw new Error(`Envoi du SVG non confirmé : ${upload.error.message}. Vérifiez le fichier ${path} dans Storage avant de réessayer.`);
+  const { data: publicUrl } = storage.getPublicUrl(path);
+  const { error } = await client.from('grouillos').insert({
+    id: item.id, name: item.name, category: item.category, real_height: item.realHeight,
+    svg_url: publicUrl.publicUrl, author: item.author || null, approved: true
+  });
+  if (error) {
+    throw new Error(`Enregistrement non confirmé : ${error.message}. Vérifiez la table et le fichier ${path} dans Storage avant de réessayer.`);
   }
 }
-initialize();
+
+$('#vector-publish').addEventListener('click', async event => {
+  const item = formItem();
+  if (!item) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = 'PUBLICATION EN COURS…';
+  try {
+    await publish(item);
+    state.category = 'tous';
+    state.query = '';
+    $('#search').value = '';
+    $('#vectorizer').close();
+    try {
+      await loadCloud();
+      if (!state.items.some(entry => entry.origin === 'cloud' && entry.id === item.id)) {
+        loadStatus.cloud = 'Contribution enregistrée, mais non visible : vérifiez les règles de lecture Supabase.';
+        updateLoadStatus();
+        notify('Publication enregistrée, mais non visible dans la galerie.');
+      } else {
+        notify('Contribution publiée dans la bibliothèque.');
+      }
+    } catch (error) {
+      console.error(error);
+      loadStatus.cloud = `Contribution enregistrée, mais actualisation impossible : ${error.message}`;
+      updateLoadStatus();
+      notify('Publication enregistrée ; actualisation impossible.');
+    }
+  } catch (error) {
+    console.error(error);
+    $('#vector-status').textContent = error.message || 'Publication impossible.';
+    notify('Publication impossible. Consultez le message dans la fenêtre.');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'PUBLIER DANS LA BIBLIOTHÈQUE ↗';
+  }
+});
+
+loadLocal().catch(error => {
+  console.error(error);
+  loadStatus.local = `Catalogue local indisponible : ${error.message}`;
+  updateLoadStatus();
+  notify('Impossible de charger le catalogue local.');
+  render();
+});
+loadCloud().catch(error => {
+  console.error(error);
+  loadStatus.cloud = `Bibliothèque en ligne indisponible : ${error.message}`;
+  updateLoadStatus();
+  notify('Impossible de charger la bibliothèque en ligne.');
+  render();
+});

@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
   <script defer src="https://cdn.jsdelivr.net/npm/imagetracerjs@1.2.6/imagetracer_v1.2.6.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -33,6 +34,7 @@
         <div class="intro-mark" aria-hidden="true"><span>G</span><small>FORME &amp; ÉCHELLE<br>01 / ∞</small></div>
       </div>
       <div class="gallery-heading"><div><p class="eyebrow">EXPLORER LA COLLECTION</p><h2 id="gallery-title">Tous les éléments</h2></div><div class="gallery-meta"><span id="result-count"></span><span class="grid-icon" aria-hidden="true">▦</span></div></div>
+      <p id="cloud-status" class="helper" role="status"></p>
       <div id="gallery" class="gallery" aria-live="polite"></div>
       <p id="empty" class="empty" hidden>Aucun élément ne correspond à votre recherche.</p>
       <footer><span>GROUILLOS — BIBLIOTHÈQUE VECTORIELLE</span><span>FAIT POUR L'ARCHITECTURE ↗</span></footer>
@@ -46,7 +48,7 @@
       <p id="detail-category" class="eyebrow"></p><h2 id="detail-title"></h2>
       <p id="detail-tags" class="detail-tags"></p>
       <h3>FICHE TECHNIQUE <span>01 / 02</span></h3>
-      <dl class="specs"><div><dt>Catégorie</dt><dd id="detail-category-value"></dd></div><div><dt>Vue</dt><dd id="detail-view"></dd></div><div><dt>Largeur réelle</dt><dd id="detail-width"></dd></div><div><dt>Dimensions sur le plan</dt><dd id="detail-plan"></dd></div></dl>
+      <dl class="specs"><div><dt>Catégorie</dt><dd id="detail-category-value"></dd></div><div><dt>Auteur / Contributeur</dt><dd id="detail-author"></dd></div><div><dt>Vue</dt><dd id="detail-view"></dd></div><div><dt>Largeur réelle</dt><dd id="detail-width"></dd></div><div><dt>Dimensions sur le plan</dt><dd id="detail-plan"></dd></div></dl>
       <label class="field"><span>HAUTEUR RÉELLE <small>EN MÈTRES</small></span><input id="detail-height" type="number" min="0.001" step="any" required></label>
       <p class="helper">La hauteur modifiée s'applique à cette session et aux exports.</p>
       <div class="drawer-actions"><button class="button button-dark" id="detail-copy">COPIER SVG ↗</button><button class="button button-outline" id="detail-download">TÉLÉCHARGER ↓</button></div>
@@ -54,15 +56,15 @@
     </div>
   </dialog>
   <dialog id="vectorizer" class="modal" aria-labelledby="vector-title">
-    <div class="modal-head"><div><p class="eyebrow">OUTIL / 01</p><h2 id="vector-title">Vectoriser une image<span>.</span></h2></div><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></div>
-    <p class="modal-intro">Transformez un croquis en noir et blanc en un élément vectoriel prêt à l'emploi.</p>
-    <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir une image PNG ou JPEG"><div id="vector-preview"><span class="upload-icon">↗</span><strong>Déposez votre image ici</strong><small>OU CLIQUEZ POUR SÉLECTIONNER UN FICHIER</small><span class="upload-types">PNG / JPG</span></div></div>
-    <input id="image-file" type="file" accept="image/png,image/jpeg" hidden>
+    <div class="modal-head"><div><p class="eyebrow">OUTIL / 01</p><h2 id="vector-title">Importer ou vectoriser<span>.</span></h2></div><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></div>
+    <p class="modal-intro">Importez un SVG ou transformez un croquis en noir et blanc en un élément vectoriel.</p>
+    <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir un fichier SVG, PNG ou JPEG"><div id="vector-preview"><span class="upload-icon">↗</span><strong>Déposez votre fichier ici</strong><small>OU CLIQUEZ POUR SÉLECTIONNER UN FICHIER</small><span class="upload-types">SVG / PNG / JPG</span></div></div>
+    <input id="image-file" type="file" accept=".svg,image/svg+xml,image/png,image/jpeg" hidden>
     <p id="vector-status" class="helper" role="status">Pour un meilleur résultat, utilisez un dessin noir sur fond blanc.</p>
     <form id="vector-form">
-      <div class="form-grid"><label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100" placeholder="Ex. Personnage assis"></label><label class="field"><span>CATÉGORIE</span><select name="category" required><option value="personnages">Personnages</option><option value="arbres">Arbres</option><option value="nature">Nature</option><option value="feuilles">Feuilles</option><option value="mobilier">Mobilier</option></select></label><label class="field"><span>HAUTEUR RÉELLE <small>EN MÈTRES</small></span><input name="height" type="number" min="0.001" step="any" required placeholder="1.75"></label></div>
-      <div class="modal-actions"><button type="button" id="vector-download" class="button button-outline">TÉLÉCHARGER ↓</button><button type="submit" class="button button-dark">AJOUTER À LA GALERIE +</button></div>
-      <p class="helper">L'ajout est temporaire : téléchargez le SVG pour le conserver.</p>
+      <div class="form-grid"><label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100" placeholder="Ex. Personnage assis"></label><label class="field"><span>CATÉGORIE</span><select name="category" required><option value="personnages">Personnages</option><option value="arbres">Arbres</option><option value="nature">Nature</option><option value="feuilles">Feuilles</option><option value="mobilier">Mobilier</option></select></label><label class="field"><span>HAUTEUR RÉELLE <small>EN MÈTRES</small></span><input name="height" type="number" min="0.001" step="any" required placeholder="1.75"></label><label class="field"><span>AUTEUR / CONTRIBUTEUR <small>FACULTATIF</small></span><input name="author" maxlength="100" placeholder="Votre nom"></label></div>
+      <div class="modal-actions"><button type="button" id="vector-download" class="button button-outline">TÉLÉCHARGER ↓</button><button type="submit" class="button button-outline">AJOUTER TEMPORAIREMENT +</button><button type="button" id="vector-publish" class="button button-dark">PUBLIER DANS LA BIBLIOTHÈQUE ↗</button></div>
+      <p class="helper">La publication est publique et permanente. L’ajout temporaire disparaît au rechargement.</p>
     </form>
   </dialog>
 </body>

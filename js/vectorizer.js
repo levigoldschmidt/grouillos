@@ -2,6 +2,7 @@ export async function vectorize(file) {
   if (!file || !['image/png', 'image/jpeg'].includes(file.type)) {
     throw new Error('Choisissez une image PNG ou JPEG.');
   }
+
   if (!window.ImageTracer) {
     throw new Error('ImageTracer est indisponible. Vérifiez votre connexion et rechargez la page.');
   }
@@ -33,4 +34,13 @@ export async function vectorize(file) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function importOrVectorize(file) {
+  if (!file) throw new Error('Choisissez un fichier SVG, PNG ou JPEG.');
+  if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+    if (file.size > 500000) throw new Error('Le fichier SVG dépasse la limite de 500 Ko.');
+    return file.text();
+  }
+  return vectorize(file);
 }
