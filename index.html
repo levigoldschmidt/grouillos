@@ -15,30 +15,26 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="./"><strong>GROUILLOS</strong><span> / BIBLIOTHÈQUE VECTORIELLE</span></a>
-    <a class="portfolio" href="https://levigoldschmidt.github.io/portfolio/" target="_blank" rel="noopener noreferrer">LEVI.LEIHOUSE.COM ↗</a>
-    <label class="search"><span aria-hidden="true">⌕</span><span class="sr-only">Rechercher</span><input id="search" type="search" placeholder="Rechercher un élément..." autocomplete="off"><kbd>⌘ K</kbd></label>
-    <label class="scale"><span>ÉCHELLE</span><select id="scale" aria-label="Échelle globale"><option>1:20</option><option>1:50</option><option selected>1:100</option><option>1:200</option><option>1:500</option></select></label>
-    <button class="button button-dark" id="open-vectorizer">+ <span>VECTORISER / AJOUTER</span></button>
-    <div class="auth-controls"><button class="button button-outline" id="auth-open">CONNEXION</button><span id="auth-email" class="auth-email" hidden></span><button class="button button-outline" id="auth-logout" hidden>DÉCONNEXION</button></div>
+    <a class="brand" href="./"><strong>GROUILLOS</strong></a>
+    <label class="search"><span aria-hidden="true">⌕</span><span class="sr-only">Rechercher</span><input id="search" type="search" placeholder="Rechercher..." autocomplete="off"></label>
+    <div class="scale" role="group" aria-label="Échelle globale">
+      <button type="button" data-scale="20" aria-pressed="false">1:20</button>
+      <button type="button" data-scale="50" aria-pressed="false">1:50</button>
+      <button type="button" data-scale="100" aria-pressed="true">1:100</button>
+      <button type="button" data-scale="200" aria-pressed="false">1:200</button>
+      <button type="button" data-scale="500" aria-pressed="false">1:500</button>
+    </div>
+    <div class="auth-controls"><button class="button" id="auth-open">Connexion</button><span id="auth-email" class="auth-email" hidden></span><button class="button" id="auth-logout" hidden>Déconnexion</button></div>
+    <button class="button" id="open-vectorizer">+ Ajouter</button>
   </header>
   <div class="layout">
     <aside class="sidebar">
-      <div class="sidebar-heading">BIBLIOTHÈQUE <span>01 — 06</span></div>
       <nav id="categories" aria-label="Catégories"></nav>
-      <div class="sidebar-note"><span>UNE COLLECTION POUR</span><br>dessiner à la bonne échelle.<br><br><span>GROUILLOS © 2026</span></div>
     </aside>
     <main class="main">
-      <div class="breadcrumb">BIBLIOTHÈQUE <span>/</span> <span id="breadcrumb">TOUS LES ÉLÉMENTS</span></div>
-      <div class="intro">
-        <div><p class="eyebrow">COLLECTION VECTORIELLE / 001</p><h1>Des silhouettes<br>pour vos plans<span>.</span></h1><p class="intro-copy">Une bibliothèque de détails à la bonne échelle,<br>pour donner vie à vos projets.</p></div>
-        <div class="intro-mark" aria-hidden="true"><span>G</span><small>FORME &amp; ÉCHELLE<br>01 / ∞</small></div>
-      </div>
-      <div class="gallery-heading"><div><p class="eyebrow">EXPLORER LA COLLECTION</p><h2 id="gallery-title">Tous les éléments</h2></div><div class="gallery-meta"><span id="result-count"></span><span class="grid-icon" aria-hidden="true">▦</span></div></div>
       <p id="cloud-status" class="helper" role="status"></p>
       <div id="gallery" class="gallery" aria-live="polite"></div>
       <p id="empty" class="empty" hidden>Aucun élément ne correspond à votre recherche.</p>
-      <footer><span>GROUILLOS — BIBLIOTHÈQUE VECTORIELLE</span><span>FAIT POUR L'ARCHITECTURE ↗</span></footer>
     </main>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -57,11 +53,10 @@
     </div>
   </dialog>
   <dialog id="vectorizer" class="modal" aria-labelledby="vector-title">
-    <div class="modal-head"><div><p class="eyebrow">OUTIL / 01</p><h2 id="vector-title">Importer ou vectoriser<span>.</span></h2></div><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></div>
-    <p class="modal-intro">Importez un SVG ou transformez un croquis en noir et blanc en un élément vectoriel.</p>
-    <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir un fichier SVG, PNG ou JPEG"><div id="vector-preview"><span class="upload-icon">↗</span><strong>Déposez votre fichier ici</strong><small>OU CLIQUEZ POUR SÉLECTIONNER UN FICHIER</small><span class="upload-types">SVG / PNG / JPG</span></div></div>
+    <div class="modal-head"><h2 id="vector-title">Importer ou vectoriser</h2><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></div>
+    <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir un fichier SVG, PNG ou JPEG"><div id="vector-preview"><strong>Déposer ou choisir un fichier</strong><small>SVG / PNG / JPG</small></div></div>
     <input id="image-file" type="file" accept=".svg,image/svg+xml,image/png,image/jpeg" hidden>
-    <p id="vector-status" class="helper" role="status">Pour un meilleur résultat, utilisez un dessin noir sur fond blanc.</p>
+    <p id="vector-status" class="helper" role="status"></p>
     <form id="vector-form">
       <div class="form-grid"><label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100" placeholder="Ex. Personnage assis"></label><label class="field"><span>CATÉGORIE</span><select name="category" required><option value="personnages">Personnages</option><option value="arbres">Arbres</option><option value="nature">Nature</option><option value="feuilles">Feuilles</option><option value="mobilier">Mobilier</option></select></label><label class="field"><span>HAUTEUR RÉELLE <small>EN MÈTRES</small></span><input name="height" type="number" min="0.001" step="any" required placeholder="1.75"></label><label class="field"><span>PSEUDONYME PUBLIC <small>FACULTATIF</small></span><input name="author" maxlength="100" placeholder="Votre pseudonyme"></label></div>
       <div class="modal-actions"><button type="button" id="vector-download" class="button button-outline">TÉLÉCHARGER ↓</button><button type="submit" class="button button-outline">AJOUTER TEMPORAIREMENT +</button><button type="button" id="vector-publish" class="button button-dark">PUBLIER DANS LA BIBLIOTHÈQUE ↗</button></div>
@@ -69,7 +64,7 @@
     </form>
   </dialog>
   <dialog id="auth-dialog" class="modal auth-modal" aria-labelledby="auth-title">
-    <div class="modal-head"><div><p class="eyebrow">COMPTE / GROUILLOS</p><h2 id="auth-title">Connexion / Inscription<span>.</span></h2></div><button type="button" class="icon-button" data-close="auth-dialog" aria-label="Fermer">×</button></div>
+    <div class="modal-head"><h2 id="auth-title">Connexion / Inscription</h2><button type="button" class="icon-button" data-close="auth-dialog" aria-label="Fermer">×</button></div>
     <p id="auth-message" class="modal-intro">Connectez-vous ou créez votre compte.</p>
     <div class="auth-tabs" role="tablist" aria-label="Connexion ou inscription">
       <button type="button" id="auth-signin-tab" role="tab" aria-selected="true">SE CONNECTER</button>

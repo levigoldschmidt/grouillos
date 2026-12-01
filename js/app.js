@@ -2,7 +2,7 @@ import { importOrVectorize } from './vectorizer.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
 
 const $ = selector => document.querySelector(selector);
-const categories = { tous: 'Tous les éléments', personnages: 'Personnages', arbres: 'Arbres', nature: 'Nature', feuilles: 'Feuilles', mobilier: 'Mobilier' };
+const categories = { tous: 'Tous', personnages: 'Personnages', arbres: 'Arbres', nature: 'Nature', feuilles: 'Feuilles', mobilier: 'Mobilier' };
 const state = { items: [], category: 'tous', query: '', scale: 100, selected: null, traced: null, renderUrls: [], heightOverrides: new Map() };
 const formatter = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 });
 const fmt = value => formatter.format(value);
@@ -13,7 +13,7 @@ const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON
 const loadStatus = { local: '', cloud: '' };
 const auth = { ready: false, session: null, mode: 'signin' };
 const publishMessage = 'Connectez-vous pour publier un grouillo';
-const exportMessage = 'Connectez-vous gratuitement pour télécharger ou copier ce grouillo';
+const exportMessage = 'Connectez-vous gratuitement pour copier ou glisser ce grouillo';
 let toastTimer;
 
 function updateLoadStatus() {
@@ -33,8 +33,7 @@ function updateAuthUI() {
   $('#auth-open').hidden = Boolean(user);
   $('#auth-logout').hidden = !user;
   $('#auth-email').hidden = !user;
-  $('#auth-email').textContent = user?.email || '';
-  $('#auth-email').title = user?.email || '';
+  $('#auth-email').textContent = user?.email?.split('@')[0] || 'Connecté';
 }
 
 function openAuth(message) {
@@ -138,7 +137,6 @@ function filename(name) {
   return `${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'grouillo'}.svg`;
 }
 function download(item) {
-  if (!requireAuth(exportMessage)) return;
   const url = svgUrl(prepareSvg(item.source, item.realHeight, state.scale).text);
   const link = document.createElement('a');
   link.href = url;
@@ -182,11 +180,7 @@ function refreshCategories() {
     const button = document.createElement('button');
     button.className = `category${state.category === key ? ' active' : ''}`;
     button.setAttribute('aria-pressed', String(state.category === key));
-    const title = document.createElement('span');
-    title.textContent = key === 'tous' ? 'TOUS' : label.toUpperCase();
-    const count = document.createElement('span');
-    count.textContent = String(key === 'tous' ? state.items.length : state.items.filter(item => item.category === key).length).padStart(2, '0');
-    button.append(title, count);
+    button.textContent = label;
     button.addEventListener('click', () => { state.category = key; render(); });
     nav.append(button);
   }
@@ -198,9 +192,6 @@ function render() {
   const query = state.query.trim().toLocaleLowerCase('fr');
   const items = state.items.filter(item => (state.category === 'tous' || item.category === state.category) &&
     [item.name, categories[item.category], item.species, item.viewType, item.author, ...(item.tags || [])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query));
-  $('#gallery-title').textContent = categories[state.category];
-  $('#breadcrumb').textContent = categories[state.category].toUpperCase();
-  $('#result-count').textContent = `${String(items.length).padStart(2, '0')} ÉLÉMENT${items.length === 1 ? '' : 'S'}`;
   $('#empty').hidden = items.length > 0;
   const gallery = $('#gallery');
   gallery.replaceChildren();
@@ -219,19 +210,13 @@ function render() {
     const name = document.createElement('p');
     name.className = 'card-name';
     name.textContent = item.name;
-    const meta = document.createElement('p');
-    meta.className = 'card-meta';
-    meta.textContent = `Réel : ${fmt(item.realHeight)} m  •  Plan (1:${state.scale}) : ${fmt(item.realHeight * 1000 / state.scale)} mm`;
-    info.append(name, meta);
-    const actions = document.createElement('div');
-    actions.className = 'card-actions';
-    for (const [label, action] of [['COPIER SVG', copy], ['TÉLÉCHARGER', download]]) {
-      const button = document.createElement('button');
-      button.textContent = label;
-      button.addEventListener('click', event => { event.stopPropagation(); action(item); });
-      actions.append(button);
-    }
-    card.append(art, info, actions);
+    const button = document.createElement('button');
+    button.className = 'button card-download';
+    button.textContent = 'Télécharger';
+    button.setAttribute('aria-label', `Télécharger ${item.name}`);
+    button.addEventListener('click', event => { event.stopPropagation(); download(item); });
+    info.append(name, button);
+    card.append(art, info);
     card.addEventListener('click', () => openDetail(item));
     card.addEventListener('keydown', event => {
       if (event.target === card && (event.key === 'Enter' || event.key === ' ')) {
@@ -287,7 +272,11 @@ function formItem() {
 }
 
 $('#search').addEventListener('input', event => { state.query = event.target.value; render(); });
-$('#scale').addEventListener('change', event => { state.scale = Number(event.target.value.split(':')[1]); render(); });
+document.querySelectorAll('[data-scale]').forEach(button => button.addEventListener('click', () => {
+  state.scale = Number(button.dataset.scale);
+  document.querySelectorAll('[data-scale]').forEach(option => option.setAttribute('aria-pressed', String(option === button)));
+  render();
+}));
 document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); $('#search').focus(); }
 });
@@ -412,7 +401,7 @@ $('#vector-form').addEventListener('submit', event => {
   $('#vectorizer').close();
   notify('Élément ajouté temporairement à la galerie.');
 });
-$('#vector-download').addEventListener('click', () => { if (!requireAuth(exportMessage)) return; const item = formItem(); if (item) download(item); });
+$('#vector-download').addEventListener('click', () => { const item = formItem(); if (item) download(item); });
 
 function getClient() {
   if (!supabaseClient) throw new Error('La bibliothèque Supabase est indisponible. Vérifiez votre connexion.');
