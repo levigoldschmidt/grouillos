@@ -8,15 +8,50 @@ Servez ce dossier par HTTP, par exemple `python -m http.server 8000`, puis ouvre
 
 Cliquez sur une carte pour voir sa fiche et modifier sa hauteur pour la session. Choisissez l'échelle dans l'en-tête avant de copier ou télécharger. Pour Affinity, le moyen le plus fiable est de télécharger le SVG puis de l'importer avec **Fichier → Placer** ; vérifiez ses dimensions dans le document. La copie peut ne transmettre que le texte SVG selon le navigateur et l'application. Le glisser-déposer utilise `DownloadURL`, qui n'est pas pris en charge par tous les navigateurs ni toutes les applications : utilisez le téléchargement si nécessaire.
 
-La vectorisation transforme les PNG/JPEG en noir et blanc et applique un fond blanc rectangulaire. Les SVG existants peuvent également être importés : ils doivent contenir un `viewBox` valide et ne peuvent pas contenir de script, de feuille de style ou de référence externe. Les éléments ajoutés temporairement à la galerie et les hauteurs modifiées ne persistent pas après rechargement. Téléchargez le fichier ou publiez-le pour le conserver.
+La galerie est accessible sans compte. Pour publier, télécharger, copier ou glisser un dessin depuis l'interface, connectez-vous avec une adresse e-mail et un mot de passe. Après une inscription, suivez le lien reçu par e-mail si une confirmation est demandée. La vectorisation transforme les PNG/JPEG en noir et blanc et applique un fond blanc rectangulaire. Les SVG existants peuvent également être importés : ils doivent contenir un `viewBox` valide et ne peuvent pas contenir de script, de feuille de style ou de référence externe. Les éléments ajoutés temporairement à la galerie et les hauteurs modifiées ne persistent pas après rechargement.
 
 ## Bibliothèque collaborative
 
-Le bouton **Publier dans la bibliothèque** envoie le SVG dans Supabase Storage et crée une entrée visible de tous. Le nom, la catégorie, la hauteur et le nom du contributeur facultatif sont publics. Ne publiez que des dessins que vous avez le droit de partager. L'envoi est limité à 500 000 octets ; la bibliothèque locale reste accessible si Supabase est indisponible.
+Le bouton **Publier dans la bibliothèque** envoie le SVG dans Supabase Storage et crée une entrée visible de tous. Le nom, la catégorie, la hauteur et le pseudonyme facultatif sont publics ; l'adresse de connexion n'est pas enregistrée comme auteur. Ne saisissez pas d'informations privées dans les champs publics et ne publiez que des dessins que vous avez le droit de partager. L'envoi est limité à 500 000 octets ; la bibliothèque locale reste accessible si Supabase est indisponible.
 
-Le projet Supabase doit disposer d'un bucket public `svg-files` acceptant `image/svg+xml` et d'une table `public.grouillos` comprenant `id` (uuid), `created_at` (timestamptz avec valeur par défaut), `name` (text), `category` (text), `real_height` (float8), `svg_url` (text), `author` (text nullable) et `approved` (boolean). Le rôle `anon` doit avoir les droits et politiques RLS nécessaires à la lecture et à l'insertion de ces lignes et à l'envoi dans ce bucket. Les nouvelles contributions sont insérées avec `approved = true`.
+Le projet Supabase doit disposer d'un bucket public `svg-files` acceptant `image/svg+xml` et d'une table `public.grouillos` comprenant `id` (uuid), `created_at` (timestamptz avec valeur par défaut), `name` (text), `category` (text), `real_height` (float8), `svg_url` (text), `author` (text nullable), `approved` (boolean) et `user_id` (uuid, dont la valeur par défaut est `auth.uid()`). Les nouvelles contributions sont insérées avec `approved = true`.
 
-La clé publiable dans `js/supabase-config.js` est destinée au navigateur : elle n'est pas secrète. Ne mettez jamais de clé `service_role` ou secrète dans le site. Les permissions RLS et Storage constituent la protection effective, pas les contrôles du navigateur. Les publications anonymes sont immédiatement publiques et peuvent être détournées ou entraîner des coûts ; mettez en place côté serveur des restrictions de taille, une validation des contenus, une limitation de débit et une modération adaptées avant un usage ouvert. En cas d'échec après l'envoi d'un fichier, l'interface indique son nom : vérifiez la table et Storage avant de le supprimer ou de réessayer, car les deux opérations ne sont pas transactionnelles.
+La clé publiable dans `js/supabase-config.js` est destinée au navigateur : elle n'est pas secrète. Ne mettez jamais de clé `service_role` ou secrète dans le site. Les permissions RLS et Storage constituent la protection effective des publications, pas les contrôles du navigateur. Les SVG du bucket public et du dépôt public restent directement accessibles : le blocage des téléchargements dans l'interface n'est pas une protection contre leur récupération. Les fichiers, titres et pseudonymes publiés sont accessibles à tous. Mettez en place côté serveur une validation des contenus, une limitation de débit et une modération adaptées avant un usage ouvert. En cas d'échec après l'envoi d'un fichier, l'interface indique son nom : vérifiez la table et Storage avant de le supprimer ou de réessayer, car les deux opérations ne sont pas transactionnelles.
+
+### Configuration Auth et règles de publication
+
+Le projet actuel autorise la lecture publique et réserve l'insertion aux utilisateurs authentifiés : la règle de la table vérifie `auth.uid() = user_id` et refuse `@` dans le pseudonyme ; celle de Storage limite l'envoi au bucket `svg-files` et aux fichiers `.svg`. La confirmation d'e-mail est activée et l'URL du site publiée est configurée comme URL de redirection.
+
+Pour vérifier ou reproduire cette configuration dans un autre projet :
+
+1. Dans Supabase **Authentication → Providers**, activez Email et l'inscription. Dans **Authentication → URL Configuration**, configurez la Site URL et les URL de redirection autorisées. Avec la confirmation d'e-mail activée, l'inscription ne connecte pas l'utilisateur avant validation.
+2. Dans **SQL Editor**, inspectez les règles existantes avant de les modifier :
+
+   ```sql
+   SELECT schemaname, tablename, policyname, roles, cmd, qual, with_check
+   FROM pg_policies
+   WHERE (schemaname = 'public' AND tablename = 'grouillos')
+      OR (schemaname = 'storage' AND tablename = 'objects')
+   ORDER BY schemaname, tablename, policyname;
+   ```
+
+3. Dans **Database → Policies** et **Storage → Policies**, retirez ou modifiez les règles `INSERT` ou `ALL` qui autorisent `anon` ou `public` à publier dans `grouillos` ou `svg-files`. Si une règle Storage couvre aussi d'autres buckets, adaptez-la sans supprimer leurs accès. Conservez les règles de lecture publique.
+4. Après inspection des règles existantes, configurez l'insertion de manière équivalente. Par exemple, pour une nouvelle table sans règle d'insertion :
+
+   ```sql
+   REVOKE INSERT ON public.grouillos FROM PUBLIC, anon;
+   GRANT USAGE ON SCHEMA public TO authenticated;
+   GRANT SELECT, INSERT ON public.grouillos TO authenticated;
+   ALTER TABLE public.grouillos ENABLE ROW LEVEL SECURITY;
+   CREATE POLICY grouillos_authenticated_insert ON public.grouillos
+     FOR INSERT TO authenticated
+     WITH CHECK (auth.uid() = user_id AND (author IS NULL OR position('@' in author) = 0));
+   CREATE POLICY grouillos_authenticated_svg_upload ON storage.objects
+     FOR INSERT TO authenticated
+     WITH CHECK (bucket_id = 'svg-files' AND lower(storage.extension(name)) = 'svg');
+   ```
+
+   Ne créez pas de règles redondantes dans le projet existant : les règles PostgreSQL permissives se cumulent. Vérifiez qu'aucune autre règle n'autorise l'envoi anonyme dans Storage, et que les règles de lecture publique restent en place. Testez ensuite qu'un utilisateur connecté peut publier et qu'un visiteur anonyme ne peut pas insérer de ligne ni envoyer de fichier directement. Ces règles ne rendent pas privés les SVG existants.
 
 ## Ajouter des dessins durablement
 

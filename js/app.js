@@ -11,6 +11,9 @@ const bucket = 'svg-files';
 const maxSvgBytes = 500000;
 const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const loadStatus = { local: '', cloud: '' };
+const auth = { ready: false, session: null, mode: 'signin' };
+const publishMessage = 'Connectez-vous pour publier un grouillo';
+const exportMessage = 'Connectez-vous gratuitement pour télécharger ou copier ce grouillo';
 let toastTimer;
 
 function updateLoadStatus() {
@@ -23,6 +26,56 @@ function notify(message) {
   toast.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('show'), 4500);
+}
+
+function updateAuthUI() {
+  const user = auth.session?.user;
+  $('#auth-open').hidden = Boolean(user);
+  $('#auth-logout').hidden = !user;
+  $('#auth-email').hidden = !user;
+  $('#auth-email').textContent = user?.email || '';
+  $('#auth-email').title = user?.email || '';
+}
+
+function openAuth(message) {
+  $('#auth-message').textContent = message;
+  $('#auth-feedback').textContent = '';
+  if (!$('#auth-dialog').open) $('#auth-dialog').showModal();
+}
+
+function requireAuth(message) {
+  if (!auth.ready) {
+    notify('Vérification de la connexion en cours.');
+    return false;
+  }
+  if (auth.session?.user) return true;
+  openAuth(message);
+  if (!supabaseClient) $('#auth-feedback').textContent = 'Authentification indisponible. Vérifiez votre connexion et rechargez la page.';
+  return false;
+}
+
+function setAuthMode(mode) {
+  auth.mode = mode;
+  $('#auth-signin-tab').setAttribute('aria-selected', String(mode === 'signin'));
+  $('#auth-signup-tab').setAttribute('aria-selected', String(mode === 'signup'));
+  $('#auth-submit').textContent = mode === 'signin' ? 'SE CONNECTER ↗' : 'CRÉER UN COMPTE ↗';
+  $('#auth-form [name="password"]').autocomplete = mode === 'signin' ? 'current-password' : 'new-password';
+  $('#auth-feedback').textContent = '';
+}
+
+if (supabaseClient) {
+  supabaseClient.auth.onAuthStateChange((event, session) => {
+    auth.session = session;
+    auth.ready = true;
+    updateAuthUI();
+    if (event === 'SIGNED_IN' && $('#auth-dialog').open) {
+      $('#auth-dialog').close();
+      notify('Connexion réussie.');
+    }
+  });
+} else {
+  auth.ready = true;
+  updateAuthUI();
 }
 
 function parseSvg(source) {
@@ -85,6 +138,7 @@ function filename(name) {
   return `${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'grouillo'}.svg`;
 }
 function download(item) {
+  if (!requireAuth(exportMessage)) return;
   const url = svgUrl(prepareSvg(item.source, item.realHeight, state.scale).text);
   const link = document.createElement('a');
   link.href = url;
@@ -94,6 +148,7 @@ function download(item) {
   notify('SVG téléchargé à l’échelle 1:' + state.scale + '.');
 }
 async function copy(item) {
+  if (!requireAuth(exportMessage)) return;
   const text = prepareSvg(item.source, item.realHeight, state.scale).text;
   try {
     if (!navigator.clipboard) throw new Error('Presse-papiers indisponible.');
@@ -185,6 +240,10 @@ function render() {
       }
     });
     card.addEventListener('dragstart', event => {
+      if (!requireAuth(exportMessage)) {
+        event.preventDefault();
+        return;
+      }
       const url = svgUrl(prepared.text);
       state.renderUrls.push(url);
       event.dataTransfer.setData('DownloadURL', `image/svg+xml:${filename(item.name)}:${url}`);
@@ -233,7 +292,55 @@ document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); $('#search').focus(); }
 });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => $(`#${button.dataset.close}`).close()));
-$('#open-vectorizer').addEventListener('click', () => $('#vectorizer').showModal());
+$('#auth-open').addEventListener('click', () => openAuth('Connectez-vous ou créez votre compte.'));
+$('#auth-signin-tab').addEventListener('click', () => setAuthMode('signin'));
+$('#auth-signup-tab').addEventListener('click', () => setAuthMode('signup'));
+$('#auth-dialog').addEventListener('close', () => { $('#auth-form [name="password"]').value = ''; });
+$('#auth-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+  const button = $('#auth-submit');
+  const data = new FormData(form);
+  const email = String(data.get('email')).trim();
+  const password = String(data.get('password'));
+  button.disabled = true;
+  $('#auth-feedback').textContent = auth.mode === 'signin' ? 'Connexion en cours…' : 'Inscription en cours…';
+  try {
+    const client = getClient();
+    if (auth.mode === 'signin') {
+      const { error } = await client.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    } else {
+      const { data: result, error } = await client.auth.signUp({
+        email, password, options: { emailRedirectTo: new URL('./', document.baseURI).href }
+      });
+      if (error) throw error;
+      if (!result.session) {
+        form.elements.password.value = '';
+        $('#auth-feedback').textContent = 'Si l’inscription est possible, vérifiez votre e-mail et suivez le lien de confirmation avant de vous connecter.';
+      }
+    }
+  } catch (error) {
+    $('#auth-feedback').textContent = `Authentification impossible : ${error.message || 'vérifiez votre connexion.'}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+$('#auth-logout').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const { error } = await getClient().auth.signOut({ scope: 'local' });
+    if (error) throw error;
+    notify('Vous êtes déconnecté.');
+  } catch (error) {
+    notify(`Déconnexion impossible : ${error.message || 'vérifiez votre connexion.'}`);
+  } finally {
+    button.disabled = false;
+  }
+});
+$('#open-vectorizer').addEventListener('click', () => { if (requireAuth(publishMessage)) $('#vectorizer').showModal(); });
 $('#detail-copy').addEventListener('click', () => copy(state.selected));
 $('#detail-download').addEventListener('click', () => download(state.selected));
 $('#detail-height').addEventListener('input', event => {
@@ -294,6 +401,7 @@ async function loadImage(file) {
 }
 $('#vector-form').addEventListener('submit', event => {
   event.preventDefault();
+  if (!requireAuth(publishMessage)) return;
   const item = formItem();
   if (!item) return;
   state.items.push(item);
@@ -304,7 +412,7 @@ $('#vector-form').addEventListener('submit', event => {
   $('#vectorizer').close();
   notify('Élément ajouté temporairement à la galerie.');
 });
-$('#vector-download').addEventListener('click', () => { const item = formItem(); if (item) download(item); });
+$('#vector-download').addEventListener('click', () => { if (!requireAuth(exportMessage)) return; const item = formItem(); if (item) download(item); });
 
 function getClient() {
   if (!supabaseClient) throw new Error('La bibliothèque Supabase est indisponible. Vérifiez votre connexion.');
@@ -390,8 +498,13 @@ async function publish(item) {
 }
 
 $('#vector-publish').addEventListener('click', async event => {
+  if (!requireAuth(publishMessage)) return;
   const item = formItem();
   if (!item) return;
+  if (item.author.includes('@')) {
+    $('#vector-status').textContent = 'Utilisez un pseudonyme public, pas une adresse e-mail.';
+    return;
+  }
   const button = event.currentTarget;
   button.disabled = true;
   button.textContent = 'PUBLICATION EN COURS…';
