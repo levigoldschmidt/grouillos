@@ -21,7 +21,7 @@
       <button type="button" data-scale="200" aria-pressed="false">1:200</button>
       <button type="button" data-scale="500" aria-pressed="false">1:500</button>
     </div>
-    <button class="button add-button" id="open-vectorizer">+ Ajouter</button>
+    <button class="button add-button" id="open-vectorizer" hidden>+ Vectoriser / Ajouter</button>
     <div class="auth-controls"><button class="button" id="admin-import" hidden>Importer les SVG locaux</button><button class="button" id="categories-open" hidden>Catégories</button><button class="button" id="auth-open">Connexion</button><button class="button" id="account-open" hidden>Compte</button></div>
   </header>
   <div class="layout">
@@ -50,14 +50,29 @@
     </div>
   </dialog>
   <dialog id="vectorizer" class="modal" aria-labelledby="vector-title">
-    <div class="modal-head"><h2 id="vector-title">Importer ou vectoriser</h2><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></div>
-    <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir un fichier SVG, PNG ou JPEG"><div id="vector-preview"><strong>Déposer ou choisir un fichier</strong><small>SVG / PNG / JPG</small></div></div>
-    <input id="image-file" type="file" accept=".svg,image/svg+xml,image/png,image/jpeg" hidden>
+    <div class="modal-head"><h2 id="vector-title">Ajouter / Vectoriser un grouillo</h2><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></div>
+    <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir une image PNG, JPEG ou WebP">Déposer ou choisir une image PNG / JPG / WebP</div>
+    <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    <div class="vector-previews">
+      <div><p>IMAGE SOURCE</p><div class="vector-image" id="source-preview"></div></div>
+      <div><p>RENDU VECTORIEL</p><div class="vector-image checkerboard" id="vector-preview"></div></div>
+    </div>
+    <div class="vector-settings">
+      <label class="field"><span>SEUIL NOIR / BLANC <output id="threshold-value">160</output></span><input id="vector-threshold" type="range" min="0" max="255" value="160"></label>
+      <label class="field"><span>LISSAGE <output id="smoothing-value">1</output></span><input id="vector-smoothing" type="range" min="0" max="5" step="0.5" value="1"></label>
+      <label class="field"><span>ÉPAISSEUR <output id="thickness-value">0</output></span><input id="vector-thickness" type="range" min="0" max="3" step="1" value="0"></label>
+    </div>
     <p id="vector-status" class="helper" role="status"></p>
     <form id="vector-form">
-      <div class="form-grid"><label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100" placeholder="Ex. Personnage assis"></label><label class="field"><span>CATÉGORIE</span><select name="category" required><option value="personnages">Personnages</option><option value="arbres">Arbres</option><option value="nature">Nature</option><option value="feuilles">Feuilles</option><option value="mobilier">Mobilier</option></select></label><label class="field"><span>HAUTEUR RÉELLE <small>EN MÈTRES</small></span><input name="height" type="number" min="0.001" step="any" required placeholder="1.75"></label></div>
-      <div class="modal-actions"><button type="button" id="vector-download" class="button button-outline">TÉLÉCHARGER ↓</button><button type="submit" class="button button-outline">AJOUTER TEMPORAIREMENT +</button><button type="button" id="vector-publish" class="button button-dark">PUBLIER DANS LA BIBLIOTHÈQUE ↗</button></div>
-      <p class="helper">La publication est publique et permanente. L’ajout temporaire disparaît au rechargement.</p>
+      <div class="form-grid">
+        <label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100"></label>
+        <label class="field"><span>CATÉGORIE</span><select name="category" required></select></label>
+        <label class="field"><span>HAUTEUR 1:1 <small>EN CM</small></span><input name="height" type="number" min="0.001" step="any" required></label>
+        <p class="helper">Largeur 1:1 calculée : <output id="vector-width">—</output> cm</p>
+        <label class="field"><span>TAGS <small>SÉPARÉS PAR DES VIRGULES</small></span><input name="tags"></label>
+      </div>
+      <div class="modal-actions"><button type="submit" id="vector-publish" class="button button-dark" disabled>PUBLIER LE GROUILLO ↗</button></div>
+      <p class="helper">Le blanc remplit les zones fermées. Vérifiez le résultat : un contour ouvert laisse passer le fond.</p>
     </form>
   </dialog>
   <dialog id="auth-dialog" class="modal auth-modal" aria-labelledby="auth-title">

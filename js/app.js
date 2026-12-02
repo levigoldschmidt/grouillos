@@ -1,4 +1,4 @@
-import { importOrVectorize } from './vectorizer.js';
+import { vectorize } from './vectorizer.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
 
 const $ = selector => document.querySelector(selector);
@@ -13,7 +13,6 @@ const maxSvgBytes = 500000;
 const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const loadStatus = { local: '', cloud: '' };
 const auth = { ready: false, session: null, mode: 'signin' };
-const publishMessage = 'Connectez-vous pour publier un grouillo';
 const exportMessage = 'Connectez-vous gratuitement pour copier ou glisser ce grouillo';
 let toastTimer;
 
@@ -40,7 +39,9 @@ function updateAuthUI() {
   $('#account-open').hidden = !user;
   $('#admin-import').hidden = !isAdmin();
   $('#categories-open').hidden = !isAdmin();
+  $('#open-vectorizer').hidden = !isAdmin();
   $('#vector-publish').hidden = !isAdmin();
+  if (!isAdmin() && $('#vectorizer').open) $('#vectorizer').close();
   document.body.classList.toggle('is-admin', isAdmin());
   if (!user && $('#account-dialog').open) $('#account-dialog').close();
 }
@@ -166,6 +167,7 @@ function prepareSvg(source, height, scale, widthCm, name) {
   const { doc, svg, box } = parseSvg(source);
   svg.querySelectorAll(':scope > [data-grouillos-background="true"]').forEach(element => element.remove());
   const outline = svg.querySelector(':scope > [data-outline="true"]');
+  const embeddedOutline = svg.querySelector(':scope > g#grouillo > path[data-outline="true"]');
   let background;
   if (outline) {
     background = outline.cloneNode(true);
@@ -174,7 +176,7 @@ function prepareSvg(source, height, scale, widthCm, name) {
     background.setAttribute('fill', '#FFFFFF');
     background.setAttribute('stroke', 'none');
     background.removeAttribute('style');
-  } else {
+  } else if (!embeddedOutline) {
     background = doc.createElementNS(svgNS, 'rect');
     background.setAttribute('x', box[0]);
     background.setAttribute('y', box[1]);
@@ -182,8 +184,10 @@ function prepareSvg(source, height, scale, widthCm, name) {
     background.setAttribute('height', box[3]);
     background.setAttribute('fill', '#FFFFFF');
   }
-  background.setAttribute('data-grouillos-background', 'true');
-  svg.insertBefore(background, svg.firstChild);
+  if (background) {
+    background.setAttribute('data-grouillos-background', 'true');
+    svg.insertBefore(background, svg.firstChild);
+  }
   if (name) {
     let title = svg.querySelector(':scope > title');
     if (!title) {
@@ -196,7 +200,7 @@ function prepareSvg(source, height, scale, widthCm, name) {
   svg.setAttribute('width', `${(widthCm ? widthCm * 10 : height * 1000 * box[2] / box[3]) / scale}mm`);
   svg.setAttribute('height', `${height * 1000 / scale}mm`);
   if (widthCm) svg.setAttribute('preserveAspectRatio', 'none');
-  return { text: new XMLSerializer().serializeToString(svg), ratio: box[2] / box[3], hasOutline: Boolean(outline) };
+  return { text: new XMLSerializer().serializeToString(svg), ratio: box[2] / box[3], hasOutline: Boolean(outline || embeddedOutline) };
 }
 
 function svgUrl(text) {
@@ -522,19 +526,13 @@ function formItem() {
   if (!form.reportValidity()) return null;
   if (!state.traced) { notify('Sélectionnez d’abord un fichier SVG, PNG ou JPEG.'); return null; }
   const data = new FormData(form);
-  const height = Number(data.get('height'));
+  const height = Number(data.get('height')) / 100;
   if (!Number.isFinite(height) || height <= 0) { notify('La hauteur doit être supérieure à zéro.'); return null; }
   const name = String(data.get('name')).trim();
   if (!name) { notify('Saisissez un nom pour cet élément.'); return null; }
   const author = usernameFor(auth.session?.user);
-  return { id: crypto.randomUUID(), name, category: String(data.get('category')), realHeight: height, author, source: state.traced, viewType: 'Non renseignée', tags: [] };
-}
-
-function requireUsername() {
-  if (usernameFor(auth.session?.user)) return true;
-  $('#vector-status').textContent = 'Renseignez un pseudonyme dans votre espace compte avant d’ajouter un grouillo.';
-  notify('Renseignez un pseudonyme dans votre espace compte.');
-  return false;
+  const tags = String(data.get('tags') || '').split(',').map(tag => tag.trim()).filter(Boolean);
+  return { id: crypto.randomUUID(), name, category: String(data.get('category')), realHeight: height, author, source: state.traced, viewType: 'Non renseignée', tags };
 }
 
 $('#search').addEventListener('input', event => { state.query = event.target.value; render(); });
@@ -628,7 +626,7 @@ $('#auth-logout').addEventListener('click', async event => {
     button.disabled = false;
   }
 });
-$('#open-vectorizer').addEventListener('click', () => { if (requireAuth(publishMessage)) $('#vectorizer').showModal(); });
+$('#open-vectorizer').addEventListener('click', () => { if (requireAdmin()) $('#vectorizer').showModal(); });
 $('#detail-copy').addEventListener('click', () => copy(state.selected));
 $('#detail-download').addEventListener('click', () => download(state.selected));
 $('#detail-height').addEventListener('input', event => {
@@ -660,47 +658,85 @@ $('#image-file').addEventListener('change', event => {
   loadImage(file);
 });
 let imageRequest = 0;
-async function loadImage(file) {
-  if (!file) return;
+let imageFile = null;
+let sourceUrl = null;
+let vectorTimer;
+function updateVectorWidth() {
+  const height = Number($('#vector-form [name="height"]').value);
+  if (!state.traced || !Number.isFinite(height) || height <= 0) {
+    $('#vector-width').textContent = '—';
+    return;
+  }
+  const box = parseSvg(state.traced).box;
+  $('#vector-width').textContent = fmt(height * box[2] / box[3]);
+}
+function loadImage(file) {
+  if (!file || !requireAdmin()) return;
+  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  imageFile = file;
+  sourceUrl = URL.createObjectURL(file);
+  const img = document.createElement('img');
+  img.alt = 'Image source';
+  img.src = sourceUrl;
+  $('#source-preview').replaceChildren(img);
+  scheduleVectorize();
+}
+function scheduleVectorize() {
+  clearTimeout(vectorTimer);
   const request = ++imageRequest;
   state.traced = null;
-  $('#vector-preview').textContent = 'Traitement en cours…';
-  $('#vector-status').textContent = 'Analyse du fichier en cours.';
-  try {
-    await new Promise(resolve => setTimeout(resolve, 20));
-    const source = await importOrVectorize(file);
-    if (request !== imageRequest) return;
-    const prepared = prepareSvg(source, 1, 100);
-    state.traced = source;
-    const img = document.createElement('img');
-    img.alt = 'Aperçu de l’image vectorisée';
-    const url = svgUrl(prepared.text);
-    img.onload = () => URL.revokeObjectURL(url);
-    img.onerror = () => URL.revokeObjectURL(url);
-    img.src = url;
-    $('#vector-preview').replaceChildren(img);
-    $('#vector-status').textContent = prepared.hasOutline ? 'Fichier prêt. Le fond blanc suit le contour indiqué.' : 'Fichier prêt. Le fond blanc couvre le rectangle du dessin.';
-  } catch (error) {
-    if (request !== imageRequest) return;
-    console.error(error);
-    $('#vector-preview').textContent = 'Cliquez pour choisir une autre image';
-    $('#vector-status').textContent = error.message || 'Impossible de vectoriser cette image.';
-  }
+  $('#vector-publish').disabled = true;
+  updateVectorWidth();
+  if (!imageFile) return;
+  $('#vector-status').textContent = 'Vectorisation en cours…';
+  vectorTimer = setTimeout(async () => {
+    try {
+      const source = await vectorize(imageFile, {
+        threshold: Number($('#vector-threshold').value),
+        smoothing: Number($('#vector-smoothing').value),
+        thickness: Number($('#vector-thickness').value)
+      });
+      if (request !== imageRequest || !isAdmin()) return;
+      parseSvg(source);
+      state.traced = source;
+      const img = document.createElement('img');
+      img.alt = 'Aperçu du SVG vectorisé';
+      const url = svgUrl(source);
+      img.onload = () => URL.revokeObjectURL(url);
+      img.onerror = () => URL.revokeObjectURL(url);
+      img.src = url;
+      $('#vector-preview').replaceChildren(img);
+      $('#vector-status').textContent = 'Vérifiez le masque blanc sur le damier avant publication.';
+      $('#vector-publish').disabled = false;
+      updateVectorWidth();
+    } catch (error) {
+      if (request !== imageRequest) return;
+      console.error(error);
+      $('#vector-preview').replaceChildren();
+      $('#vector-status').textContent = error.message || 'Impossible de vectoriser cette image.';
+    }
+  }, 150);
 }
-$('#vector-form').addEventListener('submit', event => {
-  event.preventDefault();
-  if (!requireAuth(publishMessage) || !requireUsername()) return;
-  const item = formItem();
-  if (!item) return;
-  state.items.push(item);
-  state.category = 'tous';
-  state.query = '';
-  $('#search').value = '';
-  render();
-  $('#vectorizer').close();
-  notify('Élément ajouté temporairement à la galerie.');
+for (const name of ['threshold', 'smoothing', 'thickness']) {
+  $(`#vector-${name}`).addEventListener('input', event => {
+    $(`#${name}-value`).textContent = event.target.value;
+    scheduleVectorize();
+  });
+}
+$('#vector-form [name="height"]').addEventListener('input', updateVectorWidth);
+$('#vectorizer').addEventListener('close', () => {
+  clearTimeout(vectorTimer);
+  imageRequest++;
+  imageFile = null;
+  state.traced = null;
+  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  sourceUrl = null;
+  $('#source-preview').replaceChildren();
+  $('#vector-preview').replaceChildren();
+  $('#vector-status').textContent = '';
+  $('#vector-publish').disabled = true;
+  updateVectorWidth();
 });
-$('#vector-download').addEventListener('click', () => { const item = formItem(); if (item) download(item); });
 
 function getClient() {
   if (!supabaseClient) throw new Error('La bibliothèque Supabase est indisponible. Vérifiez votre connexion.');
@@ -806,7 +842,7 @@ async function loadLocal() {
 
 async function publish(item) {
   const client = getClient();
-  const svg = prepareSvg(item.source, item.realHeight, 100).text;
+  const svg = item.source;
   const blob = new Blob([svg], { type: 'image/svg+xml' });
   if (blob.size > maxSvgBytes) throw new Error('Le SVG final dépasse la limite de 500 Ko.');
   const path = `${item.id}.svg`;
@@ -819,7 +855,7 @@ async function publish(item) {
   const { error } = await client.from('grouillos').insert({
     id: item.id, name: item.name, category: item.category, svg_url: publicUrl.publicUrl, svg_code: svg,
     scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * ratio[2] / ratio[3], is_hidden: false,
-    author: item.author || null
+    author: item.author || null, tags: item.tags
   });
   if (error) {
     throw new Error(`Enregistrement non confirmé : ${error.message}. Vérifiez la table et le fichier ${path} dans Storage avant de réessayer.`);
@@ -869,11 +905,12 @@ async function importLocalSvgs() {
 
 $('#admin-import').addEventListener('click', importLocalSvgs);
 
-$('#vector-publish').addEventListener('click', async event => {
-  if (!requireAdmin() || !requireUsername()) return;
+$('#vector-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!requireAdmin()) return;
   const item = formItem();
   if (!item) return;
-  const button = event.currentTarget;
+  const button = $('#vector-publish');
   button.disabled = true;
   button.textContent = 'PUBLICATION EN COURS…';
   try {
@@ -902,8 +939,8 @@ $('#vector-publish').addEventListener('click', async event => {
     $('#vector-status').textContent = error.message || 'Publication impossible.';
     notify('Publication impossible. Consultez le message dans la fenêtre.');
   } finally {
-    button.disabled = false;
-    button.textContent = 'PUBLIER DANS LA BIBLIOTHÈQUE ↗';
+    button.disabled = !state.traced;
+    button.textContent = 'PUBLIER LE GROUILLO ↗';
   }
 });
 
