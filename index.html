@@ -22,7 +22,7 @@
       <button type="button" data-scale="500" aria-pressed="false">1:500</button>
     </div>
     <button class="button add-button" id="open-vectorizer">+ Ajouter</button>
-    <div class="auth-controls"><button class="button" id="admin-import" hidden>Importer les SVG locaux</button><button class="button" id="auth-open">Connexion</button><button class="button" id="account-open" hidden>Compte</button><button class="admin-link" id="admin-open">Connexion Admin</button></div>
+    <div class="auth-controls"><button class="button" id="admin-import" hidden>Importer les SVG locaux</button><button class="button" id="categories-open" hidden>Catégories</button><button class="button" id="auth-open">Connexion</button><button class="button" id="account-open" hidden>Compte</button></div>
   </header>
   <div class="layout">
     <aside class="sidebar">
@@ -75,14 +75,25 @@
       <button id="auth-submit" class="button button-dark" type="submit">SE CONNECTER ↗</button>
     </form>
   </dialog>
-  <dialog id="admin-dialog" class="modal auth-modal" aria-labelledby="admin-title">
-    <div class="modal-head"><h2 id="admin-title">Connexion Admin</h2><button type="button" class="icon-button" data-close="admin-dialog" aria-label="Fermer">×</button></div>
-    <form id="admin-form">
-      <label class="field"><span>ADRESSE E-MAIL</span><input type="email" name="email" autocomplete="email" required></label>
-      <label class="field"><span>MOT DE PASSE <small>(laisser vide pour un lien magique)</small></span><input type="password" name="password" autocomplete="current-password"></label>
-      <p id="admin-feedback" class="helper" role="status" aria-live="polite"></p>
-      <div class="modal-actions"><button class="button button-dark" type="submit" value="password">SE CONNECTER ↗</button><button class="button" type="submit" value="magic">LIEN MAGIQUE</button><button class="button" type="button" id="admin-google">GOOGLE</button></div>
+  <dialog id="edit-dialog" class="modal auth-modal" aria-labelledby="edit-title">
+    <div class="modal-head"><h2 id="edit-title">Modifier le grouillo</h2><button type="button" class="icon-button" data-close="edit-dialog" aria-label="Fermer">×</button></div>
+    <form id="edit-form">
+      <label class="field"><span>NOM</span><input name="name" required maxlength="100"></label>
+      <label class="field"><span>CATÉGORIE</span><select name="category" required></select></label>
+      <label class="field"><span>LARGEUR 1:1 (cm)</span><input name="width" type="number" min="0.001" step="any" required></label>
+      <label class="field"><span>HAUTEUR 1:1 (cm)</span><input name="height" type="number" min="0.001" step="any" required></label>
+      <label class="field"><span>MOTS-CLÉS (séparés par des virgules)</span><input name="tags"></label>
+      <label><input name="hidden" type="checkbox"> Masquer dans la galerie publique</label>
+      <p class="helper">Dimensions en centimètres (10 mm = 1 cm). Enregistrement à chaque modification.</p>
+      <p id="edit-feedback" class="helper" role="status" aria-live="polite"></p>
+      <button id="edit-delete" class="button" type="button">Supprimer définitivement</button>
     </form>
+  </dialog>
+  <dialog id="categories-dialog" class="modal auth-modal" aria-labelledby="categories-title">
+    <div class="modal-head"><h2 id="categories-title">Catégories</h2><button type="button" class="icon-button" data-close="categories-dialog" aria-label="Fermer">×</button></div>
+    <div id="categories-list"></div>
+    <form id="category-form" class="modal-actions"><label class="field"><span>NOUVELLE CATÉGORIE</span><input name="name" maxlength="100" required></label><button class="button" type="submit">Ajouter</button></form>
+    <p id="categories-feedback" class="helper" role="status" aria-live="polite"></p>
   </dialog>
   <dialog id="account-dialog" class="modal auth-modal" aria-labelledby="account-title">
     <div class="modal-head"><h2 id="account-title">Espace Compte</h2><button type="button" class="icon-button" data-close="account-dialog" aria-label="Fermer">×</button></div>

@@ -39,7 +39,7 @@ for (const item of catalog) {
     body: JSON.stringify({
       id: randomUUID(), name: item.name, category: item.category,
       svg_url: `${SUPABASE_URL}/storage/v1/object/public/grouillos-svg/${encodeURIComponent(path)}`,
-      svg_code: svg, scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * box[2] / box[3], is_hidden: false
+      svg_code: svg, scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * box[2] / box[3], is_hidden: false, tags: item.tags || []
     })
   });
   if (!insert.ok) throw new Error(`Insertion ${path} : ${await insert.text()}`);

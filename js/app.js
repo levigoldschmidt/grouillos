@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
 
 const $ = selector => document.querySelector(selector);
 const categories = { tous: 'Tous', personnages: 'Personnages', arbres: 'Arbres', nature: 'Nature', feuilles: 'Feuilles', mobilier: 'Mobilier', divers: 'Divers' };
-const state = { items: [], category: 'tous', query: '', scale: 100, selected: null, traced: null, renderUrls: [], heightOverrides: new Map() };
+const state = { items: [], category: 'tous', query: '', scale: 100, selected: null, editing: null, traced: null, renderUrls: [], heightOverrides: new Map(), legacyMode: false, categories: [] };
 const formatter = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 });
 const fmt = value => formatter.format(value);
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -31,15 +31,16 @@ function notify(message) {
 
 function isAdmin() {
   const user = auth.session?.user;
-  return Boolean(user?.email && user.email_confirmed_at && user.email.trim().toLowerCase() === ADMIN_EMAIL);
+  return user?.email === ADMIN_EMAIL;
 }
 
 function updateAuthUI() {
   const user = auth.session?.user;
   $('#auth-open').hidden = Boolean(user);
   $('#account-open').hidden = !user;
-  $('#admin-open').hidden = isAdmin();
   $('#admin-import').hidden = !isAdmin();
+  $('#categories-open').hidden = !isAdmin();
+  $('#vector-publish').hidden = !isAdmin();
   document.body.classList.toggle('is-admin', isAdmin());
   if (!user && $('#account-dialog').open) $('#account-dialog').close();
 }
@@ -123,15 +124,13 @@ if (supabaseClient) {
       $('#auth-dialog').close();
       notify('Connexion réussie.');
     }
-    if (event === 'SIGNED_IN' && $('#admin-dialog').open) {
-      if (isAdmin()) {
-        $('#admin-dialog').close();
-        notify('Mode administrateur activé.');
-      } else {
-        $('#admin-feedback').textContent = 'Ce compte n’est pas autorisé en tant qu’administrateur.';
-      }
+    if (wasAdmin !== isAdmin()) {
+      state.items = state.items.filter(item => item.origin !== 'cloud');
+      if ($('#edit-dialog').open) $('#edit-dialog').close();
+      if ($('#categories-dialog').open) $('#categories-dialog').close();
+      render();
+      setTimeout(() => refreshCloud().catch(reportCloudError));
     }
-    if (wasAdmin !== isAdmin()) setTimeout(() => loadCloud().catch(console.error));
   });
 } else {
   auth.ready = true;
@@ -163,7 +162,7 @@ function parseSvg(source) {
   return { doc, svg, box };
 }
 
-function prepareSvg(source, height, scale) {
+function prepareSvg(source, height, scale, widthCm, name) {
   const { doc, svg, box } = parseSvg(source);
   svg.querySelectorAll(':scope > [data-grouillos-background="true"]').forEach(element => element.remove());
   const outline = svg.querySelector(':scope > [data-outline="true"]');
@@ -185,9 +184,18 @@ function prepareSvg(source, height, scale) {
   }
   background.setAttribute('data-grouillos-background', 'true');
   svg.insertBefore(background, svg.firstChild);
+  if (name) {
+    let title = svg.querySelector(':scope > title');
+    if (!title) {
+      title = doc.createElementNS(svgNS, 'title');
+      svg.insertBefore(title, svg.firstChild);
+    }
+    title.textContent = name;
+  }
   svg.setAttribute('xmlns', svgNS);
-  svg.setAttribute('width', `${height * 1000 / scale * box[2] / box[3]}mm`);
+  svg.setAttribute('width', `${(widthCm ? widthCm * 10 : height * 1000 * box[2] / box[3]) / scale}mm`);
   svg.setAttribute('height', `${height * 1000 / scale}mm`);
+  if (widthCm) svg.setAttribute('preserveAspectRatio', 'none');
   return { text: new XMLSerializer().serializeToString(svg), ratio: box[2] / box[3], hasOutline: Boolean(outline) };
 }
 
@@ -197,8 +205,12 @@ function svgUrl(text) {
 function filename(name) {
   return `${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'grouillo'}.svg`;
 }
+function preparedItem(item) {
+  const width = item.widthCm && item.baseHeight ? item.widthCm * item.realHeight / item.baseHeight : undefined;
+  return prepareSvg(item.source, item.realHeight, state.scale, width, item.name);
+}
 function download(item) {
-  const url = svgUrl(prepareSvg(item.source, item.realHeight, state.scale).text);
+  const url = svgUrl(preparedItem(item).text);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename(item.name);
@@ -208,7 +220,7 @@ function download(item) {
 }
 async function copy(item, button) {
   if (!requireAuth(exportMessage)) return;
-  const text = prepareSvg(item.source, item.realHeight, state.scale).text;
+  const text = preparedItem(item).text;
   try {
     if (!navigator.clipboard) throw new Error('Presse-papiers indisponible.');
     if (window.ClipboardItem && ClipboardItem.supports?.('image/svg+xml')) {
@@ -252,9 +264,13 @@ function refreshCategories() {
   }
 }
 function storagePath(svgUrlValue) {
-  const prefix = `/storage/v1/object/public/${bucket}/`;
   const url = new URL(svgUrlValue);
-  return url.pathname.startsWith(prefix) ? decodeURIComponent(url.pathname.slice(prefix.length)) : '';
+  if (url.origin !== new URL(SUPABASE_URL).origin) return null;
+  for (const storageBucket of [bucket, 'svg-files']) {
+    const prefix = `/storage/v1/object/public/${storageBucket}/`;
+    if (url.pathname.startsWith(prefix)) return { bucket: storageBucket, path: decodeURIComponent(url.pathname.slice(prefix.length)) };
+  }
+  return null;
 }
 
 function requireAdmin() {
@@ -263,20 +279,128 @@ function requireAdmin() {
   return false;
 }
 
-async function setHidden(item, hidden) {
+function categoryOptions(select, selected) {
+  select.replaceChildren();
+  for (const [slug, name] of Object.entries(categories)) {
+    if (slug === 'tous') continue;
+    const option = document.createElement('option');
+    option.value = slug;
+    option.textContent = name;
+    select.append(option);
+  }
+  select.value = selected;
+}
+
+function openEditor(item) {
   if (!requireAdmin()) return;
+  state.editing = item;
+  const form = $('#edit-form');
+  form.elements.name.value = item.name;
+  categoryOptions(form.elements.category, item.category);
+  form.elements.width.value = item.widthCm || item.realHeight * 100 * parseSvg(item.source).box[2] / parseSvg(item.source).box[3];
+  form.elements.height.value = (item.baseHeight || item.realHeight) * 100;
+  form.elements.tags.value = item.tags.join(', ');
+  form.elements.hidden.checked = item.hidden;
+  $('#edit-feedback').textContent = '';
+  $('#edit-dialog').showModal();
+}
+
+$('#edit-form').addEventListener('submit', event => event.preventDefault());
+$('#edit-form').addEventListener('change', async event => {
+  const item = state.editing;
+  const input = event.target;
+  if (!item || !requireAdmin() || !input.name) return;
+  if (!input.reportValidity()) return;
+  const key = { name: 'name', category: 'category', width: 'scale_1_width_cm', height: 'scale_1_height_cm', tags: 'tags', hidden: 'is_hidden' }[input.name];
+  let value = input.type === 'checkbox' ? input.checked : input.value.trim();
+  if (input.name === 'tags') value = value.split(',').map(tag => tag.trim()).filter(Boolean);
+  if (input.type === 'number') value = Number(value);
+  if (input.name === 'name' && !value) { $('#edit-feedback').textContent = 'Le nom ne peut pas être vide.'; return; }
+  input.disabled = true;
+  $('#edit-feedback').textContent = 'Enregistrement…';
   try {
-    const { data, error } = await getClient().from('grouillos').update({ is_hidden: hidden }).eq('id', item.id).select('id');
+    const { data, error } = await getClient().from('grouillos').update({ [key]: value }).eq('id', item.id).select('id');
     if (error) throw error;
-    if (!data?.length) throw new Error('Aucune ligne modifiée (droits Supabase ?).');
-    item.hidden = hidden;
-    notify(hidden ? 'Grouillo masqué pour le public.' : 'Grouillo affiché au public.');
+    if (!data?.length) throw new Error('Aucune ligne modifiée.');
+    if (input.name === 'width') item.widthCm = value;
+    else if (input.name === 'height') {
+      item.realHeight = value / 100;
+      item.baseHeight = value / 100;
+      state.heightOverrides.delete(item.id);
+    } else item[input.name] = value;
+    $('#edit-feedback').textContent = 'Enregistré.';
     render();
   } catch (error) {
     console.error(error);
-    notify(`Modification impossible : ${error.message}`);
+    $('#edit-feedback').textContent = `Enregistrement impossible : ${error.message}`;
+  } finally {
+    input.disabled = false;
+  }
+});
+$('#edit-delete').addEventListener('click', () => { if (state.editing) deleteItem(state.editing); });
+
+function renderCategoryManager() {
+  const list = $('#categories-list');
+  list.replaceChildren();
+  for (const category of state.categories) {
+    const row = document.createElement('form');
+    row.className = 'category-row';
+    const name = document.createElement('input');
+    name.value = category.name;
+    name.required = true;
+    name.maxLength = 100;
+    name.setAttribute('aria-label', `Nom de ${category.name}`);
+    const save = document.createElement('button');
+    save.className = 'button';
+    save.textContent = 'Renommer';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'button';
+    remove.textContent = 'Supprimer';
+    row.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!requireAdmin() || !name.value.trim()) return;
+      await changeCategory(() => getClient().from('categories').update({ name: name.value.trim() }).eq('id', category.id).select('id'));
+    });
+    remove.addEventListener('click', async () => {
+      if (!requireAdmin() || !confirm(`Supprimer la catégorie « ${category.name} » ? Elle doit être vide.`)) return;
+      await changeCategory(() => getClient().from('categories').delete().eq('id', category.id).select('id'));
+    });
+    row.append(name, save, remove);
+    list.append(row);
   }
 }
+
+async function changeCategory(operation) {
+  $('#categories-feedback').textContent = 'Enregistrement…';
+  try {
+    const { data, error } = await operation();
+    if (error) throw error;
+    if (!data?.length) throw new Error('Aucune catégorie modifiée.');
+    await refreshCloud();
+    renderCategoryManager();
+    $('#categories-feedback').textContent = 'Enregistré.';
+  } catch (error) {
+    console.error(error);
+    $('#categories-feedback').textContent = `Opération impossible : ${error.message}`;
+  }
+}
+
+$('#categories-open').addEventListener('click', () => {
+  if (!requireAdmin()) return;
+  renderCategoryManager();
+  $('#categories-feedback').textContent = '';
+  $('#categories-dialog').showModal();
+});
+$('#category-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!requireAdmin()) return;
+  const input = event.currentTarget.elements.name;
+  const name = input.value.trim();
+  const slug = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (!name || !slug || slug === 'tous') { $('#categories-feedback').textContent = 'Nom de catégorie invalide.'; return; }
+  await changeCategory(() => getClient().from('categories').insert({ name, slug, sort_order: state.categories.length }).select('id'));
+});
 
 async function deleteItem(item) {
   if (!requireAdmin()) return;
@@ -284,85 +408,20 @@ async function deleteItem(item) {
   try {
     const client = getClient();
     if (item.path) {
-      const removed = await client.storage.from(bucket).remove([item.path]);
+      const removed = await client.storage.from(item.storageBucket).remove([item.path]);
       if (removed.error) throw removed.error;
     }
     const { data, error } = await client.from('grouillos').delete().eq('id', item.id).select('id');
     if (error) throw error;
     if (!data?.length) throw new Error('Aucune ligne supprimée (droits Supabase ?).');
     state.items = state.items.filter(entry => entry !== item);
+    $('#edit-dialog').close();
     notify('Grouillo supprimé.');
     render();
   } catch (error) {
     console.error(error);
-    notify(`Suppression impossible : ${error.message}`);
+    notify(`Suppression incomplète : ${error.message}. Vérifiez la ligne et le fichier Storage avant de réessayer.`);
   }
-}
-
-async function saveScale(item, widthCm, heightCm) {
-  if (!requireAdmin()) return;
-  if (![widthCm, heightCm].every(value => Number.isFinite(value) && value > 0)) {
-    notify('Les dimensions doivent être supérieures à zéro.');
-    return;
-  }
-  try {
-    const { data, error } = await getClient().from('grouillos')
-      .update({ scale_1_width_cm: widthCm, scale_1_height_cm: heightCm }).eq('id', item.id).select('id');
-    if (error) throw error;
-    if (!data?.length) throw new Error('Aucune ligne modifiée (droits Supabase ?).');
-    item.realHeight = heightCm / 100;
-    state.heightOverrides.delete(item.id);
-    notify('Taille 1:1 enregistrée.');
-    render();
-  } catch (error) {
-    console.error(error);
-    notify(`Enregistrement impossible : ${error.message}`);
-  }
-}
-
-function adminPanel(item, ratio) {
-  const panel = document.createElement('div');
-  panel.className = 'admin-panel';
-  panel.addEventListener('click', event => event.stopPropagation());
-  panel.addEventListener('keydown', event => event.stopPropagation());
-  const field = (label, value) => {
-    const wrap = document.createElement('label');
-    wrap.textContent = label;
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.min = '0.01';
-    input.step = 'any';
-    input.value = Math.round(value * 100) / 100;
-    wrap.append(input);
-    return [wrap, input];
-  };
-  const heightCm = item.realHeight * 100;
-  const [widthLabel, width] = field('L 1:1 (cm)', item.widthCm || heightCm * ratio);
-  const [heightLabel, height] = field('H 1:1 (cm)', heightCm);
-  width.addEventListener('input', () => { if (Number(width.value) > 0) height.value = Math.round(Number(width.value) / ratio * 100) / 100; });
-  height.addEventListener('input', () => { if (Number(height.value) > 0) width.value = Math.round(Number(height.value) * ratio * 100) / 100; });
-  const button = (label, handler) => {
-    const element = document.createElement('button');
-    element.type = 'button';
-    element.textContent = label;
-    element.addEventListener('click', handler);
-    return element;
-  };
-  const save = button('Enregistrer', () => {
-    item.widthCm = Number(width.value);
-    saveScale(item, Number(width.value), Number(height.value));
-  });
-  const toggle = button(item.hidden ? 'Afficher' : 'Masquer', () => setHidden(item, !item.hidden));
-  const remove = button('Supprimer', () => deleteItem(item));
-  remove.className = 'danger';
-  const row = document.createElement('div');
-  row.className = 'admin-row';
-  row.append(toggle, save, remove);
-  const sizes = document.createElement('div');
-  sizes.className = 'admin-sizes';
-  sizes.append(widthLabel, heightLabel);
-  panel.append(sizes, row);
-  return panel;
 }
 
 function render() {
@@ -370,14 +429,13 @@ function render() {
   state.renderUrls = [];
   refreshCategories();
   const query = state.query.trim().toLocaleLowerCase('fr');
-  const cloudPaths = new Set(state.items.filter(item => item.origin === 'cloud').map(item => item.path));
-  const items = state.items.filter(item => !(item.origin === 'local' && cloudPaths.has(`${item.id}.svg`)) && (state.category === 'tous' || item.category === state.category) &&
+  const items = state.items.filter(item => (item.origin !== 'local' || state.legacyMode) && (state.category === 'tous' || item.category === state.category) &&
     [item.name, categories[item.category], item.species, item.viewType, publicAuthor(item.author), ...(item.tags || [])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query));
   $('#empty').hidden = items.length > 0;
   const gallery = $('#gallery');
   gallery.replaceChildren();
   for (const item of items) {
-    const prepared = prepareSvg(item.source, item.realHeight, state.scale);
+    const prepared = preparedItem(item);
     const card = document.createElement('article');
     card.className = 'card';
     card.tabIndex = 0;
@@ -386,11 +444,6 @@ function render() {
     const art = document.createElement('div');
     art.className = 'card-art';
     art.append(imageFor(item, prepared));
-    const info = document.createElement('div');
-    info.className = 'card-info';
-    const name = document.createElement('p');
-    name.className = 'card-name';
-    name.textContent = item.name;
     const actions = document.createElement('div');
     actions.className = 'card-actions';
     const copyButton = document.createElement('button');
@@ -405,8 +458,7 @@ function render() {
     downloadButton.addEventListener('click', event => { event.stopPropagation(); download(item); });
     actions.append(copyButton, downloadButton);
     art.append(actions);
-    info.append(name);
-    card.append(art, info);
+    card.append(art);
     if (item.hidden) {
       card.classList.add('is-hidden-item');
       const badge = document.createElement('span');
@@ -414,7 +466,14 @@ function render() {
       badge.textContent = 'Masqué';
       art.append(badge);
     }
-    if (isAdmin() && item.origin === 'cloud') card.append(adminPanel(item, prepared.ratio));
+    if (isAdmin() && item.origin === 'cloud') {
+      const edit = document.createElement('button');
+      edit.className = 'card-edit';
+      edit.textContent = 'Éditer';
+      edit.setAttribute('aria-label', `Modifier ${item.name}`);
+      edit.addEventListener('click', event => { event.stopPropagation(); openEditor(item); });
+      art.append(edit);
+    }
     card.addEventListener('click', () => openDetail(item));
     card.addEventListener('keydown', event => {
       if (event.target === card && (event.key === 'Enter' || event.key === ' ')) {
@@ -439,7 +498,7 @@ function render() {
 }
 function renderDetail() {
   const item = state.selected;
-  const prepared = prepareSvg(item.source, item.realHeight, state.scale);
+  const prepared = preparedItem(item);
   $('#detail-preview').replaceChildren(imageFor(item, prepared));
   $('#detail-category').textContent = categories[item.category].toUpperCase();
   $('#detail-title').textContent = item.name;
@@ -447,8 +506,9 @@ function renderDetail() {
   $('#detail-category-value').textContent = categories[item.category];
   $('#detail-author').textContent = publicAuthor(item.author) || 'Non renseigné';
   $('#detail-view').textContent = item.viewType || 'Non renseignée';
-  $('#detail-width').textContent = `${fmt(item.realHeight * prepared.ratio)} m`;
-  $('#detail-plan').textContent = `${fmt(item.realHeight * 1000 / state.scale * prepared.ratio)} × ${fmt(item.realHeight * 1000 / state.scale)} mm (1:${state.scale})`;
+  const width = item.widthCm && item.baseHeight ? item.widthCm / 100 * item.realHeight / item.baseHeight : item.realHeight * prepared.ratio;
+  $('#detail-width').textContent = `${fmt(width)} m`;
+  $('#detail-plan').textContent = `${fmt(width * 1000 / state.scale)} × ${fmt(item.realHeight * 1000 / state.scale)} mm (1:${state.scale})`;
   if (document.activeElement !== $('#detail-height')) $('#detail-height').value = item.realHeight;
   $('#detail-preview').title = prepared.hasOutline ? 'Masque suivant le contour fourni' : 'Masque rectangulaire : aucun contour explicite';
 }
@@ -653,7 +713,7 @@ async function loadCloud() {
   const admin = isAdmin();
   for (let offset = 0; ; offset += pageSize) {
     let query = getClient().from('grouillos')
-      .select('id,created_at,name,category,svg_url,svg_code,scale_1_width_cm,scale_1_height_cm,is_hidden');
+      .select('id,created_at,name,category,tags,svg_url,svg_code,scale_1_width_cm,scale_1_height_cm,is_hidden');
     if (!admin) query = query.eq('is_hidden', false);
     const result = await query
       .order('created_at', { ascending: false }).order('id', { ascending: false })
@@ -668,7 +728,8 @@ async function loadCloud() {
       throw new Error('Contribution Supabase invalide.');
     }
     const url = new URL(row.svg_url);
-    if (url.origin !== new URL(SUPABASE_URL).origin || !url.pathname.startsWith(`/storage/v1/object/public/${bucket}/`)) {
+    const storage = storagePath(row.svg_url);
+    if (!storage || !storage.path) {
       throw new Error(`${row.name} : URL de stockage non autorisée.`);
     }
     let source = row.svg_code;
@@ -680,16 +741,42 @@ async function loadCloud() {
     parseSvg(source);
     return {
       id: row.id, name: row.name, category: row.category,
-      realHeight: state.heightOverrides.get(row.id) ?? heightCm / 100,
+      realHeight: state.heightOverrides.get(row.id) ?? heightCm / 100, baseHeight: heightCm / 100,
       widthCm: Number(row.scale_1_width_cm) || 0, hidden: row.is_hidden === true,
-      path: storagePath(row.svg_url), author: '', source, origin: 'cloud', tags: []
+      path: storage.path, storageBucket: storage.bucket, author: '', source, origin: 'cloud', tags: Array.isArray(row.tags) ? row.tags : []
     };
   }));
   const errors = results.filter(result => result.status === 'rejected');
   errors.forEach(result => console.error(result.reason));
+  if (admin !== isAdmin()) return;
   state.items = [...results.filter(result => result.status === 'fulfilled').map(result => result.value), ...state.items.filter(item => item.origin !== 'cloud')];
+  state.legacyMode = false;
   loadStatus.cloud = errors.length ? `${errors.length} contribution(s) en ligne n’ont pas pu être chargées. Consultez la console.` : '';
   updateLoadStatus();
+  render();
+}
+
+async function refreshCloud() {
+  const { data, error } = await getClient().from('categories').select('id,name,slug,sort_order').order('sort_order').order('name');
+  if (error) {
+    const check = await getClient().from('grouillos').select('is_hidden').limit(1);
+    state.legacyMode = check.error?.code === '42703';
+    throw new Error(`Lecture des catégories impossible : ${error.message}. Migration Supabase requise.`);
+  }
+  state.categories = data;
+  for (const key of Object.keys(categories)) if (key !== 'tous') delete categories[key];
+  for (const row of data) categories[row.slug] = row.name;
+  if (!categories[state.category]) state.category = 'tous';
+  categoryOptions($('#vector-form [name="category"]'), $('#vector-form [name="category"]').value);
+  if (!$('#vector-form [name="category"]').value && data.length) $('#vector-form [name="category"]').value = data[0].slug;
+  await loadCloud();
+}
+
+function reportCloudError(error) {
+  console.error(error);
+  loadStatus.cloud = `Bibliothèque en ligne indisponible : ${error.message}`;
+  updateLoadStatus();
+  notify('Impossible de charger la bibliothèque en ligne.');
   render();
 }
 
@@ -699,7 +786,7 @@ async function loadLocal() {
   const catalog = await response.json();
   if (!Array.isArray(catalog)) throw new Error('Le catalogue doit être une liste.');
   const results = await Promise.allSettled(catalog.map(async item => {
-    if (!item.id || !item.name || !categories[item.category] || item.category === 'tous' || !Number.isFinite(item.realHeight) || item.realHeight <= 0 || typeof item.file !== 'string') throw new Error('Entrée de catalogue invalide.');
+    if (!item.id || !item.name || typeof item.category !== 'string' || !item.category || item.category === 'tous' || !Number.isFinite(item.realHeight) || item.realHeight <= 0 || typeof item.file !== 'string') throw new Error('Entrée de catalogue invalide.');
     const url = new URL(item.file, document.baseURI);
     if (url.origin !== location.origin) throw new Error('Les SVG du catalogue doivent être locaux.');
     const result = await fetch(url);
@@ -759,7 +846,7 @@ async function importLocalSvgs() {
         const { error } = await client.from('grouillos').insert({
           id: crypto.randomUUID(), name: item.name, category: item.category,
           svg_url: storage.getPublicUrl(path).data.publicUrl, svg_code: item.source,
-          scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * box[2] / box[3], is_hidden: false
+          scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * box[2] / box[3], is_hidden: false, tags: item.tags || []
         });
         if (error) throw error;
         imported++;
@@ -781,41 +868,9 @@ async function importLocalSvgs() {
 }
 
 $('#admin-import').addEventListener('click', importLocalSvgs);
-$('#admin-open').addEventListener('click', () => { $('#admin-feedback').textContent = ''; $('#admin-dialog').showModal(); });
-$('#admin-google').addEventListener('click', async () => {
-  try {
-    const { error } = await getClient().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: new URL('./', document.baseURI).href } });
-    if (error) throw error;
-  } catch (error) {
-    $('#admin-feedback').textContent = `Connexion Google impossible : ${error.message}`;
-  }
-});
-$('#admin-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const email = form.elements.email.value.trim().toLowerCase();
-  const password = form.elements.password.value;
-  const feedback = $('#admin-feedback');
-  if (email !== ADMIN_EMAIL) { feedback.textContent = 'Adresse non autorisée.'; return; }
-  try {
-    const client = getClient();
-    if (event.submitter?.value === 'magic' || !password) {
-      const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: new URL('./', document.baseURI).href } });
-      if (error) throw error;
-      feedback.textContent = 'Lien de connexion envoyé par e-mail.';
-    } else {
-      const { error } = await client.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-    }
-  } catch (error) {
-    feedback.textContent = `Connexion impossible : ${error.message}`;
-  } finally {
-    form.elements.password.value = '';
-  }
-});
 
 $('#vector-publish').addEventListener('click', async event => {
-  if (!requireAuth(publishMessage) || !requireUsername()) return;
+  if (!requireAdmin() || !requireUsername()) return;
   const item = formItem();
   if (!item) return;
   const button = event.currentTarget;
@@ -859,10 +914,4 @@ loadLocal().catch(error => {
   notify('Impossible de charger le catalogue local.');
   render();
 });
-loadCloud().catch(error => {
-  console.error(error);
-  loadStatus.cloud = `Bibliothèque en ligne indisponible : ${error.message}`;
-  updateLoadStatus();
-  notify('Impossible de charger la bibliothèque en ligne.');
-  render();
-});
+refreshCloud().catch(reportCloudError);
