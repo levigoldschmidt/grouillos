@@ -1,4 +1,5 @@
-import { vectorize } from './vectorizer.js';
+import { createMeasurement } from './measurement.js';
+import { createWorkshop } from './workshop.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
 
 const $ = selector => document.querySelector(selector);
@@ -9,7 +10,6 @@ const fmt = value => formatter.format(value);
 const svgNS = 'http://www.w3.org/2000/svg';
 const bucket = 'grouillos-svg';
 const ADMIN_EMAIL = 'levi.goldschmidt@gmail.com';
-const maxSvgBytes = 500000;
 const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const loadStatus = { local: '', cloud: '' };
 const auth = { ready: false, session: null, mode: 'signin' };
@@ -40,7 +40,6 @@ function updateAuthUI() {
   $('#admin-import').hidden = !isAdmin();
   $('#categories-open').hidden = !isAdmin();
   $('#open-vectorizer').hidden = !isAdmin();
-  $('#vector-publish').hidden = !isAdmin();
   if (!isAdmin() && $('#vectorizer').open) $('#vectorizer').close();
   document.body.classList.toggle('is-admin', isAdmin());
   if (!user && $('#account-dialog').open) $('#account-dialog').close();
@@ -167,7 +166,7 @@ function prepareSvg(source, height, scale, widthCm, name) {
   const { doc, svg, box } = parseSvg(source);
   svg.querySelectorAll(':scope > [data-grouillos-background="true"]').forEach(element => element.remove());
   const outline = svg.querySelector(':scope > [data-outline="true"]');
-  const embeddedOutline = svg.querySelector(':scope > g#grouillo > path[data-outline="true"]');
+  const embeddedOutline = svg.querySelector(':scope > g#grouillo > path[data-outline="true"], :scope > g#grouillo[data-grouillos-vectorized="true"]');
   let background;
   if (outline) {
     background = outline.cloneNode(true);
@@ -295,6 +294,35 @@ function categoryOptions(select, selected) {
   select.value = selected;
 }
 
+let editorMeasurement;
+let editorMeasureTimer;
+let pendingEditorMeasurement;
+let editorMeasureQueue = Promise.resolve();
+
+function flushEditorMeasurement() {
+  clearTimeout(editorMeasureTimer);
+  if (!pendingEditorMeasurement) return editorMeasureQueue;
+  const { item, width, height } = pendingEditorMeasurement;
+  pendingEditorMeasurement = null;
+  editorMeasureQueue = editorMeasureQueue.then(async () => {
+    try {
+      if (!requireAdmin()) throw new Error('Session administrateur expirée.');
+      const { data, error } = await getClient().from('grouillos').update({ scale_1_width_cm: width, scale_1_height_cm: height }).eq('id', item.id).select('id');
+      if (error) throw error;
+      if (!data?.length) throw new Error('Aucune ligne modifiée.');
+      item.widthCm = width; item.baseHeight = height / 100; item.realHeight = height / 100;
+      state.heightOverrides.delete(item.id);
+      if (state.editing === item && $('#edit-dialog').open) $('#edit-feedback').textContent = 'Dimensions enregistrées.';
+      render();
+    } catch (error) {
+      console.error(error);
+      if (state.editing === item && $('#edit-dialog').open) $('#edit-feedback').textContent = `Dimensions non enregistrées : ${error.message}`;
+      else notify(`Dimensions non enregistrées : ${error.message}`);
+    }
+  });
+  return editorMeasureQueue;
+}
+
 function openEditor(item) {
   if (!requireAdmin()) return;
   state.editing = item;
@@ -306,9 +334,20 @@ function openEditor(item) {
   form.elements.tags.value = item.tags.join(', ');
   form.elements.hidden.checked = item.hidden;
   $('#edit-feedback').textContent = '';
+  if (editorMeasurement) editorMeasurement.destroy();
+  editorMeasurement = createMeasurement($('#edit-measure'), item.source, ({ width, height }) => {
+    form.elements.width.value = width;
+    form.elements.height.value = height;
+    clearTimeout(editorMeasureTimer);
+    $('#edit-feedback').textContent = 'Enregistrement de la calibration…';
+    pendingEditorMeasurement = { item, width, height };
+    editorMeasureTimer = setTimeout(flushEditorMeasurement, 350);
+  });
+  editorMeasurement.setSummary(Number(form.elements.width.value), Number(form.elements.height.value));
   $('#edit-dialog').showModal();
 }
 
+$('#edit-dialog').addEventListener('close', () => { flushEditorMeasurement(); if (editorMeasurement) editorMeasurement.destroy(); editorMeasurement = null; });
 $('#edit-form').addEventListener('submit', event => event.preventDefault());
 $('#edit-form').addEventListener('change', async event => {
   const item = state.editing;
@@ -319,6 +358,16 @@ $('#edit-form').addEventListener('change', async event => {
   let value = input.type === 'checkbox' ? input.checked : input.value.trim();
   if (input.name === 'tags') value = value.split(',').map(tag => tag.trim()).filter(Boolean);
   if (input.type === 'number') value = Number(value);
+  if (input.name === 'width' || input.name === 'height') {
+    const form = $('#edit-form');
+    if (!form.elements.width.reportValidity() || !form.elements.height.reportValidity()) return;
+    const width = Number(form.elements.width.value), height = Number(form.elements.height.value);
+    if (editorMeasurement) editorMeasurement.setSummary(width, height);
+    pendingEditorMeasurement = { item, width, height };
+    $('#edit-feedback').textContent = 'Enregistrement…';
+    await flushEditorMeasurement();
+    return;
+  }
   if (input.name === 'name' && !value) { $('#edit-feedback').textContent = 'Le nom ne peut pas être vide.'; return; }
   input.disabled = true;
   $('#edit-feedback').textContent = 'Enregistrement…';
@@ -521,20 +570,6 @@ function openDetail(item) {
   renderDetail();
   $('#drawer').showModal();
 }
-function formItem() {
-  const form = $('#vector-form');
-  if (!form.reportValidity()) return null;
-  if (!state.traced) { notify('Sélectionnez d’abord un fichier SVG, PNG ou JPEG.'); return null; }
-  const data = new FormData(form);
-  const height = Number(data.get('height')) / 100;
-  if (!Number.isFinite(height) || height <= 0) { notify('La hauteur doit être supérieure à zéro.'); return null; }
-  const name = String(data.get('name')).trim();
-  if (!name) { notify('Saisissez un nom pour cet élément.'); return null; }
-  const author = usernameFor(auth.session?.user);
-  const tags = String(data.get('tags') || '').split(',').map(tag => tag.trim()).filter(Boolean);
-  return { id: crypto.randomUUID(), name, category: String(data.get('category')), realHeight: height, author, source: state.traced, viewType: 'Non renseignée', tags };
-}
-
 $('#search').addEventListener('input', event => { state.query = event.target.value; render(); });
 document.querySelectorAll('[data-scale]').forEach(button => button.addEventListener('click', () => {
   state.scale = Number(button.dataset.scale);
@@ -626,7 +661,9 @@ $('#auth-logout').addEventListener('click', async event => {
     button.disabled = false;
   }
 });
-$('#open-vectorizer').addEventListener('click', () => { if (requireAdmin()) $('#vectorizer').showModal(); });
+const workshop = createWorkshop({ requireAdmin, getClient, categories: () => state.categories, author: () => usernameFor(auth.session?.user),
+  refresh: async () => { state.category = 'tous'; state.query = ''; $('#search').value = ''; await loadCloud(); }, notify });
+$('#open-vectorizer').addEventListener('click', () => workshop.open());
 $('#detail-copy').addEventListener('click', () => copy(state.selected));
 $('#detail-download').addEventListener('click', () => download(state.selected));
 $('#detail-height').addEventListener('input', event => {
@@ -644,98 +681,6 @@ $('#detail-height').addEventListener('change', event => {
     notify('La hauteur doit être supérieure ou égale à 0,001 m.');
     return;
   }
-});
-
-const dropZone = $('#drop-zone');
-dropZone.addEventListener('click', () => $('#image-file').click());
-dropZone.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('#image-file').click(); } });
-for (const type of ['dragenter', 'dragover']) dropZone.addEventListener(type, event => { event.preventDefault(); dropZone.classList.add('over'); });
-for (const type of ['dragleave', 'drop']) dropZone.addEventListener(type, event => { event.preventDefault(); dropZone.classList.remove('over'); });
-dropZone.addEventListener('drop', event => loadImage(event.dataTransfer.files[0]));
-$('#image-file').addEventListener('change', event => {
-  const file = event.target.files[0];
-  event.target.value = '';
-  loadImage(file);
-});
-let imageRequest = 0;
-let imageFile = null;
-let sourceUrl = null;
-let vectorTimer;
-function updateVectorWidth() {
-  const height = Number($('#vector-form [name="height"]').value);
-  if (!state.traced || !Number.isFinite(height) || height <= 0) {
-    $('#vector-width').textContent = '—';
-    return;
-  }
-  const box = parseSvg(state.traced).box;
-  $('#vector-width').textContent = fmt(height * box[2] / box[3]);
-}
-function loadImage(file) {
-  if (!file || !requireAdmin()) return;
-  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-  imageFile = file;
-  sourceUrl = URL.createObjectURL(file);
-  const img = document.createElement('img');
-  img.alt = 'Image source';
-  img.src = sourceUrl;
-  $('#source-preview').replaceChildren(img);
-  scheduleVectorize();
-}
-function scheduleVectorize() {
-  clearTimeout(vectorTimer);
-  const request = ++imageRequest;
-  state.traced = null;
-  $('#vector-publish').disabled = true;
-  updateVectorWidth();
-  if (!imageFile) return;
-  $('#vector-status').textContent = 'Vectorisation en cours…';
-  vectorTimer = setTimeout(async () => {
-    try {
-      const source = await vectorize(imageFile, {
-        threshold: Number($('#vector-threshold').value),
-        smoothing: Number($('#vector-smoothing').value),
-        thickness: Number($('#vector-thickness').value)
-      });
-      if (request !== imageRequest || !isAdmin()) return;
-      parseSvg(source);
-      state.traced = source;
-      const img = document.createElement('img');
-      img.alt = 'Aperçu du SVG vectorisé';
-      const url = svgUrl(source);
-      img.onload = () => URL.revokeObjectURL(url);
-      img.onerror = () => URL.revokeObjectURL(url);
-      img.src = url;
-      $('#vector-preview').replaceChildren(img);
-      $('#vector-status').textContent = 'Vérifiez le masque blanc sur le damier avant publication.';
-      $('#vector-publish').disabled = false;
-      updateVectorWidth();
-    } catch (error) {
-      if (request !== imageRequest) return;
-      console.error(error);
-      $('#vector-preview').replaceChildren();
-      $('#vector-status').textContent = error.message || 'Impossible de vectoriser cette image.';
-    }
-  }, 150);
-}
-for (const name of ['threshold', 'smoothing', 'thickness']) {
-  $(`#vector-${name}`).addEventListener('input', event => {
-    $(`#${name}-value`).textContent = event.target.value;
-    scheduleVectorize();
-  });
-}
-$('#vector-form [name="height"]').addEventListener('input', updateVectorWidth);
-$('#vectorizer').addEventListener('close', () => {
-  clearTimeout(vectorTimer);
-  imageRequest++;
-  imageFile = null;
-  state.traced = null;
-  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-  sourceUrl = null;
-  $('#source-preview').replaceChildren();
-  $('#vector-preview').replaceChildren();
-  $('#vector-status').textContent = '';
-  $('#vector-publish').disabled = true;
-  updateVectorWidth();
 });
 
 function getClient() {
@@ -803,8 +748,6 @@ async function refreshCloud() {
   for (const key of Object.keys(categories)) if (key !== 'tous') delete categories[key];
   for (const row of data) categories[row.slug] = row.name;
   if (!categories[state.category]) state.category = 'tous';
-  categoryOptions($('#vector-form [name="category"]'), $('#vector-form [name="category"]').value);
-  if (!$('#vector-form [name="category"]').value && data.length) $('#vector-form [name="category"]').value = data[0].slug;
   await loadCloud();
 }
 
@@ -838,28 +781,6 @@ async function loadLocal() {
     notify(`${errors.length} élément(s) du catalogue n’ont pas pu être chargés. Consultez la console.`);
   }
   render();
-}
-
-async function publish(item) {
-  const client = getClient();
-  const svg = item.source;
-  const blob = new Blob([svg], { type: 'image/svg+xml' });
-  if (blob.size > maxSvgBytes) throw new Error('Le SVG final dépasse la limite de 500 Ko.');
-  const path = `${item.id}.svg`;
-  const storage = client.storage.from(bucket);
-  const upload = await storage.upload(path, blob, { contentType: 'image/svg+xml', upsert: false });
-  if (upload.error) throw new Error(`Envoi du SVG non confirmé : ${upload.error.message}. Vérifiez le fichier ${path} dans Storage avant de réessayer.`);
-  const { data: publicUrl } = storage.getPublicUrl(path);
-  const ratio = parseSvg(svg).box;
-  const heightCm = item.realHeight * 100;
-  const { error } = await client.from('grouillos').insert({
-    id: item.id, name: item.name, category: item.category, svg_url: publicUrl.publicUrl, svg_code: svg,
-    scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * ratio[2] / ratio[3], is_hidden: false,
-    author: item.author || null, tags: item.tags
-  });
-  if (error) {
-    throw new Error(`Enregistrement non confirmé : ${error.message}. Vérifiez la table et le fichier ${path} dans Storage avant de réessayer.`);
-  }
 }
 
 async function importLocalSvgs() {
@@ -904,45 +825,6 @@ async function importLocalSvgs() {
 }
 
 $('#admin-import').addEventListener('click', importLocalSvgs);
-
-$('#vector-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (!requireAdmin()) return;
-  const item = formItem();
-  if (!item) return;
-  const button = $('#vector-publish');
-  button.disabled = true;
-  button.textContent = 'PUBLICATION EN COURS…';
-  try {
-    await publish(item);
-    state.category = 'tous';
-    state.query = '';
-    $('#search').value = '';
-    $('#vectorizer').close();
-    try {
-      await loadCloud();
-      if (!state.items.some(entry => entry.origin === 'cloud' && entry.id === item.id)) {
-        loadStatus.cloud = 'Contribution enregistrée, mais non visible : vérifiez les règles de lecture Supabase.';
-        updateLoadStatus();
-        notify('Publication enregistrée, mais non visible dans la galerie.');
-      } else {
-        notify('Contribution publiée dans la bibliothèque.');
-      }
-    } catch (error) {
-      console.error(error);
-      loadStatus.cloud = `Contribution enregistrée, mais actualisation impossible : ${error.message}`;
-      updateLoadStatus();
-      notify('Publication enregistrée ; actualisation impossible.');
-    }
-  } catch (error) {
-    console.error(error);
-    $('#vector-status').textContent = error.message || 'Publication impossible.';
-    notify('Publication impossible. Consultez le message dans la fenêtre.');
-  } finally {
-    button.disabled = !state.traced;
-    button.textContent = 'PUBLIER LE GROUILLO ↗';
-  }
-});
 
 loadLocal().catch(error => {
   console.error(error);

@@ -49,31 +49,40 @@
       <p class="helper">Pour Affinity, privilégiez le téléchargement puis « Placer ». Le glisser-déposer dépend du navigateur.</p>
     </div>
   </dialog>
-  <dialog id="vectorizer" class="modal" aria-labelledby="vector-title">
-    <div class="modal-head"><h2 id="vector-title">Ajouter / Vectoriser un grouillo</h2><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></div>
-    <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir une image PNG, JPEG ou WebP">Déposer ou choisir une image PNG / JPG / WebP</div>
-    <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-    <div class="vector-previews">
-      <div><p>IMAGE SOURCE</p><div class="vector-image" id="source-preview"></div></div>
-      <div><p>RENDU VECTORIEL</p><div class="vector-image checkerboard" id="vector-preview"></div></div>
-    </div>
-    <div class="vector-settings">
-      <label class="field"><span>SEUIL NOIR / BLANC <output id="threshold-value">160</output></span><input id="vector-threshold" type="range" min="0" max="255" value="160"></label>
-      <label class="field"><span>LISSAGE <output id="smoothing-value">1</output></span><input id="vector-smoothing" type="range" min="0" max="5" step="0.5" value="1"></label>
-      <label class="field"><span>ÉPAISSEUR <output id="thickness-value">0</output></span><input id="vector-thickness" type="range" min="0" max="3" step="1" value="0"></label>
-    </div>
-    <p id="vector-status" class="helper" role="status"></p>
-    <form id="vector-form">
-      <div class="form-grid">
-        <label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100"></label>
-        <label class="field"><span>CATÉGORIE</span><select name="category" required></select></label>
-        <label class="field"><span>HAUTEUR 1:1 <small>EN CM</small></span><input name="height" type="number" min="0.001" step="any" required></label>
-        <p class="helper">Largeur 1:1 calculée : <output id="vector-width">—</output> cm</p>
-        <label class="field"><span>TAGS <small>SÉPARÉS PAR DES VIRGULES</small></span><input name="tags"></label>
-      </div>
-      <div class="modal-actions"><button type="submit" id="vector-publish" class="button button-dark" disabled>PUBLIER LE GROUILLO ↗</button></div>
-      <p class="helper">Le blanc remplit les zones fermées. Vérifiez le résultat : un contour ouvert laisse passer le fond.</p>
-    </form>
+  <dialog id="vectorizer" class="workshop" aria-labelledby="vector-title">
+    <header class="workshop-head"><div><p class="eyebrow">GROUILLOS / ATELIER</p><h2 id="vector-title">Ajouter / Vectoriser un grouillo</h2></div><button class="icon-button" data-close="vectorizer" aria-label="Fermer">×</button></header>
+    <nav class="workshop-steps" aria-label="Étapes de l'atelier">
+      <button type="button" data-workshop-step="1">01 — IMPORTER</button><button type="button" data-workshop-step="2" disabled>02 — DIVISER</button><button type="button" data-workshop-step="3" disabled>03 — CONFIGURER</button>
+    </nav>
+    <main class="workshop-body">
+      <section id="workshop-step-1">
+        <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Choisir une image PNG, JPEG ou WebP">Déposer ou choisir une image PNG / JPG / WebP</div>
+        <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <div class="vector-previews">
+          <div><p>IMAGE SOURCE</p><div class="vector-image zoomable" id="source-preview"></div></div>
+          <div><p>RENDU VECTORIEL</p><div class="vector-image zoomable checkerboard" id="vector-preview"></div></div>
+        </div>
+        <p class="helper">Molette : zoom · glisser : déplacer. Le blanc remplit seulement les contours fermés.</p>
+        <div class="vector-settings">
+          <label class="field"><span>SEUIL NOIR / BLANC <output id="threshold-value">160</output></span><input id="vector-threshold" type="range" min="0" max="255" value="160"></label>
+          <label class="field"><span>LISSAGE <output id="smoothing-value">1</output></span><input id="vector-smoothing" type="range" min="0" max="5" step="0.5" value="1"></label>
+          <label class="field"><span>ÉPAISSEUR <output id="thickness-value">0</output></span><input id="vector-thickness" type="range" min="0" max="3" step="1" value="0"></label>
+          <label class="field"><span>MICRO-PARASITES <output id="specks-value">0</output> px</span><input id="vector-specks" type="range" min="0" max="200" step="1" value="0"></label>
+        </div>
+        <div class="modal-actions"><button type="button" class="button button-dark" id="vector-next" disabled>PASSER À LA DIVISION →</button></div>
+      </section>
+      <section id="workshop-step-2" hidden>
+        <div class="workshop-tools"><label class="field"><span>NOMBRE DE GROUILLOS SOUHAITÉS</span><input type="number" id="component-count" min="1" step="1"></label><button type="button" class="button" id="group-components">Grouper la sélection</button><button type="button" class="button" id="draw-region" aria-pressed="false">Découpe rectangulaire</button></div>
+        <p class="helper">Cliquez pour inclure ou exclure. Maj + clic sélectionne plusieurs cadres à grouper. La découpe rectangulaire isole une zone de la planche.</p>
+        <div id="division-preview" class="division-preview checkerboard"></div>
+        <div class="modal-actions"><button type="button" class="button" data-workshop-step="1">← RETOUR</button><button type="button" class="button button-dark" id="configure-items">CONFIGURER LES GROUILLOS →</button></div>
+      </section>
+      <section id="workshop-step-3" hidden>
+        <div id="workshop-items"></div>
+        <div class="modal-actions"><button type="button" class="button" data-workshop-step="2">← RETOUR</button><button type="button" class="button button-dark" id="vector-publish">PUBLIER LES GROUILLOS ↗</button></div>
+      </section>
+      <p id="vector-status" class="helper" role="status" aria-live="polite"></p>
+    </main>
   </dialog>
   <dialog id="auth-dialog" class="modal auth-modal" aria-labelledby="auth-title">
     <div class="modal-head"><h2 id="auth-title">Connexion / Inscription</h2><button type="button" class="icon-button" data-close="auth-dialog" aria-label="Fermer">×</button></div>
@@ -92,6 +101,7 @@
   </dialog>
   <dialog id="edit-dialog" class="modal auth-modal" aria-labelledby="edit-title">
     <div class="modal-head"><h2 id="edit-title">Modifier le grouillo</h2><button type="button" class="icon-button" data-close="edit-dialog" aria-label="Fermer">×</button></div>
+    <div id="edit-measure"></div>
     <form id="edit-form">
       <label class="field"><span>NOM</span><input name="name" required maxlength="100"></label>
       <label class="field"><span>CATÉGORIE</span><select name="category" required></select></label>

@@ -1,5 +1,38 @@
 const svgNS = 'http://www.w3.org/2000/svg';
 
+export function connectedComponents(mask, width, height, minArea = 1) {
+  const labels = new Int32Array(mask.length);
+  const queue = new Int32Array(mask.length);
+  const components = [];
+  let id = 0;
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || labels[start]) continue;
+    id++;
+    let first = 0, last = 0;
+    queue[last++] = start;
+    labels[start] = id;
+    let minX = width, minY = height, maxX = -1, maxY = -1;
+    while (first < last) {
+      const current = queue[first++];
+      const x = current % width, y = Math.floor(current / width);
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if ((!dx && !dy) || nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+        const next = ny * width + nx;
+        if (mask[next] && !labels[next]) { labels[next] = id; queue[last++] = next; }
+      }
+    }
+    if (last < minArea) {
+      for (let i = 0; i < last; i++) labels[queue[i]] = -1;
+    } else {
+      components.push({ id, minX, minY, maxX, maxY, area: last });
+    }
+  }
+  return { labels, components };
+}
+
 function traceMask(mask, width, height, smoothing) {
   const pixels = new ImageData(width, height);
   for (let i = 0; i < mask.length; i++) {
@@ -19,7 +52,7 @@ function traceMask(mask, width, height, smoothing) {
   });
 }
 
-export async function vectorize(file, { threshold = 160, smoothing = 1, thickness = 0 } = {}) {
+export async function vectorize(file, { threshold = 160, smoothing = 1, thickness = 0, specks = 0 } = {}) {
   if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
     throw new Error('Choisissez une image PNG, JPEG ou WebP.');
   }
@@ -46,6 +79,10 @@ export async function vectorize(file, { threshold = 160, smoothing = 1, thicknes
     for (let i = 0; i < black.length; i++) {
       const p = i * 4;
       black[i] = data[p] * 0.299 + data[p + 1] * 0.587 + data[p + 2] * 0.114 < threshold ? 1 : 0;
+    }
+    if (specks > 1) {
+      const { labels } = connectedComponents(black, w, h, specks);
+      for (let i = 0; i < black.length; i++) if (labels[i] === -1) black[i] = 0;
     }
 
     const expanded = new Uint8Array(black.length);
@@ -92,6 +129,7 @@ export async function vectorize(file, { threshold = 160, smoothing = 1, thicknes
     svg.setAttribute('viewBox', `1 1 ${width - 2} ${height - 2}`);
     const group = doc.createElementNS(svgNS, 'g');
     group.setAttribute('id', 'grouillo');
+    group.setAttribute('data-grouillos-vectorized', 'true');
     const append = (paths, fill) => paths.forEach(source => {
       const path = doc.createElementNS(svgNS, 'path');
       path.setAttribute('d', source.getAttribute('d'));
