@@ -31,9 +31,49 @@ function notify(message) {
 function updateAuthUI() {
   const user = auth.session?.user;
   $('#auth-open').hidden = Boolean(user);
-  $('#auth-logout').hidden = !user;
-  $('#auth-email').hidden = !user;
-  $('#auth-email').textContent = user?.email?.split('@')[0] || 'Connecté';
+  $('#account-open').hidden = !user;
+  if (!user && $('#account-dialog').open) $('#account-dialog').close();
+}
+
+function validUsername(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 100 && !value.includes('@');
+}
+
+function usernameFor(user) {
+  const metadata = user?.user_metadata;
+  return [metadata?.username, metadata?.pseudo].find(validUsername)?.trim() || '';
+}
+
+function publicAuthor(author) {
+  return validUsername(author) ? author.trim() : '';
+}
+
+async function openAccount() {
+  if (!requireAuth('Connectez-vous pour accéder à votre compte.')) return;
+  const user = auth.session.user;
+  const username = usernameFor(user);
+  $('#account-username').textContent = username || 'À renseigner';
+  $('#account-email').textContent = user.email || 'Non renseignée';
+  const date = new Date(user.created_at);
+  $('#account-created').textContent = Number.isNaN(date.getTime()) ? 'Non renseignée' : new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long' }).format(date);
+  $('#account-username-form [name="username"]').value = username;
+  $('#account-feedback').textContent = username ? '' : 'Renseignez un pseudonyme avant d’ajouter un grouillo.';
+  $('#account-count').textContent = 'Chargement…';
+  if (!$('#account-dialog').open) $('#account-dialog').showModal();
+  try {
+    const { count, error } = await getClient().from('grouillos').select('id', { count: 'exact', head: true }).eq('user_id', user.id);
+    if (error) throw error;
+    if (auth.session?.user?.id === user.id && $('#account-dialog').open) {
+      if (count === null) throw new Error('Le nombre de contributions est indisponible.');
+      $('#account-count').textContent = new Intl.NumberFormat('fr-FR').format(count);
+    }
+  } catch (error) {
+    console.error(error);
+    if (auth.session?.user?.id === user.id && $('#account-dialog').open) {
+      $('#account-count').textContent = 'Impossible à charger';
+      $('#account-feedback').textContent = `Comptage impossible : ${error.message || 'vérifiez votre connexion.'}`;
+    }
+  }
 }
 
 function openAuth(message) {
@@ -59,6 +99,8 @@ function setAuthMode(mode) {
   $('#auth-signup-tab').setAttribute('aria-selected', String(mode === 'signup'));
   $('#auth-submit').textContent = mode === 'signin' ? 'SE CONNECTER ↗' : 'CRÉER UN COMPTE ↗';
   $('#auth-form [name="password"]').autocomplete = mode === 'signin' ? 'current-password' : 'new-password';
+  $('#signup-username-field').hidden = mode !== 'signup';
+  $('#auth-form [name="username"]').required = mode === 'signup';
   $('#auth-feedback').textContent = '';
 }
 
@@ -145,7 +187,7 @@ function download(item) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   notify('SVG téléchargé à l’échelle 1:' + state.scale + '.');
 }
-async function copy(item) {
+async function copy(item, button) {
   if (!requireAuth(exportMessage)) return;
   const text = prepareSvg(item.source, item.realHeight, state.scale).text;
   try {
@@ -155,10 +197,15 @@ async function copy(item) {
         'image/svg+xml': new Blob([text], { type: 'image/svg+xml' }),
         'text/plain': new Blob([text], { type: 'text/plain' })
       })]);
-      notify('SVG copié à l’échelle 1:' + state.scale + '.');
     } else {
       await navigator.clipboard.writeText(text);
-      notify('Code SVG copié. Pour Affinity, utilisez plutôt le téléchargement.');
+    }
+    if (button) {
+      button.textContent = 'Copié';
+      clearTimeout(button.copyTimer);
+      button.copyTimer = setTimeout(() => { button.textContent = 'Copier'; }, 1500);
+    } else {
+      notify('SVG copié à l’échelle 1:' + state.scale + '.');
     }
   } catch (error) {
     console.error(error);
@@ -191,7 +238,7 @@ function render() {
   refreshCategories();
   const query = state.query.trim().toLocaleLowerCase('fr');
   const items = state.items.filter(item => (state.category === 'tous' || item.category === state.category) &&
-    [item.name, categories[item.category], item.species, item.viewType, item.author, ...(item.tags || [])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query));
+    [item.name, categories[item.category], item.species, item.viewType, publicAuthor(item.author), ...(item.tags || [])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query));
   $('#empty').hidden = items.length > 0;
   const gallery = $('#gallery');
   gallery.replaceChildren();
@@ -211,10 +258,10 @@ function render() {
     name.className = 'card-name';
     name.textContent = item.name;
     const button = document.createElement('button');
-    button.className = 'button card-download';
-    button.textContent = 'Télécharger';
-    button.setAttribute('aria-label', `Télécharger ${item.name}`);
-    button.addEventListener('click', event => { event.stopPropagation(); download(item); });
+    button.className = 'button card-copy';
+    button.textContent = 'Copier';
+    button.setAttribute('aria-label', `Copier ${item.name}`);
+    button.addEventListener('click', event => { event.stopPropagation(); copy(item, button); });
     info.append(name, button);
     card.append(art, info);
     card.addEventListener('click', () => openDetail(item));
@@ -247,7 +294,7 @@ function renderDetail() {
   $('#detail-title').textContent = item.name;
   $('#detail-tags').textContent = [item.species, ...(item.tags || [])].filter(Boolean).join(' / ');
   $('#detail-category-value').textContent = categories[item.category];
-  $('#detail-author').textContent = item.author || 'Non renseigné';
+  $('#detail-author').textContent = publicAuthor(item.author) || 'Non renseigné';
   $('#detail-view').textContent = item.viewType || 'Non renseignée';
   $('#detail-width').textContent = `${fmt(item.realHeight * prepared.ratio)} m`;
   $('#detail-plan').textContent = `${fmt(item.realHeight * 1000 / state.scale * prepared.ratio)} × ${fmt(item.realHeight * 1000 / state.scale)} mm (1:${state.scale})`;
@@ -268,7 +315,15 @@ function formItem() {
   if (!Number.isFinite(height) || height <= 0) { notify('La hauteur doit être supérieure à zéro.'); return null; }
   const name = String(data.get('name')).trim();
   if (!name) { notify('Saisissez un nom pour cet élément.'); return null; }
-  return { id: crypto.randomUUID(), name, category: String(data.get('category')), realHeight: height, author: String(data.get('author')).trim(), source: state.traced, viewType: 'Non renseignée', tags: [] };
+  const author = usernameFor(auth.session?.user);
+  return { id: crypto.randomUUID(), name, category: String(data.get('category')), realHeight: height, author, source: state.traced, viewType: 'Non renseignée', tags: [] };
+}
+
+function requireUsername() {
+  if (usernameFor(auth.session?.user)) return true;
+  $('#vector-status').textContent = 'Renseignez un pseudonyme dans votre espace compte avant d’ajouter un grouillo.';
+  notify('Renseignez un pseudonyme dans votre espace compte.');
+  return false;
 }
 
 $('#search').addEventListener('input', event => { state.query = event.target.value; render(); });
@@ -282,6 +337,7 @@ document.addEventListener('keydown', event => {
 });
 document.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => $(`#${button.dataset.close}`).close()));
 $('#auth-open').addEventListener('click', () => openAuth('Connectez-vous ou créez votre compte.'));
+$('#account-open').addEventListener('click', openAccount);
 $('#auth-signin-tab').addEventListener('click', () => setAuthMode('signin'));
 $('#auth-signup-tab').addEventListener('click', () => setAuthMode('signup'));
 $('#auth-dialog').addEventListener('close', () => { $('#auth-form [name="password"]').value = ''; });
@@ -293,6 +349,11 @@ $('#auth-form').addEventListener('submit', async event => {
   const data = new FormData(form);
   const email = String(data.get('email')).trim();
   const password = String(data.get('password'));
+  const username = String(data.get('username') || '').trim();
+  if (auth.mode === 'signup' && !validUsername(username)) {
+    $('#auth-feedback').textContent = 'Saisissez un pseudonyme public sans adresse e-mail ni caractère @.';
+    return;
+  }
   button.disabled = true;
   $('#auth-feedback').textContent = auth.mode === 'signin' ? 'Connexion en cours…' : 'Inscription en cours…';
   try {
@@ -302,7 +363,34 @@ $('#auth-form').addEventListener('submit', async event => {
       if (error) throw error;
     } else {
       const { data: result, error } = await client.auth.signUp({
-        email, password, options: { emailRedirectTo: new URL('./', document.baseURI).href }
+        email, password, options: { data: { username }, emailRedirectTo: new URL('./', document.baseURI).href }
+      });
+      $('#account-username-form').addEventListener('submit', async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        if (!form.reportValidity() || !requireAuth('Connectez-vous pour modifier votre compte.')) return;
+        const username = form.elements.username.value.trim();
+        if (!validUsername(username)) {
+          $('#account-feedback').textContent = 'Saisissez un pseudonyme public sans adresse e-mail ni caractère @.';
+          return;
+        }
+        const userId = auth.session.user.id;
+        const button = form.querySelector('[type="submit"]');
+        button.disabled = true;
+        $('#account-feedback').textContent = 'Enregistrement en cours…';
+        try {
+          const { data, error } = await getClient().auth.updateUser({ data: { username } });
+          if (error) throw error;
+          if (auth.session?.user?.id === userId && data.user?.id === userId) {
+            auth.session.user = data.user;
+            $('#account-username').textContent = usernameFor(data.user) || 'À renseigner';
+            $('#account-feedback').textContent = 'Pseudonyme enregistré. Les contributions existantes conservent leur auteur.';
+          }
+        } catch (error) {
+          $('#account-feedback').textContent = `Enregistrement impossible : ${error.message || 'vérifiez votre connexion.'}`;
+        } finally {
+          button.disabled = false;
+        }
       });
       if (error) throw error;
       if (!result.session) {
@@ -390,7 +478,7 @@ async function loadImage(file) {
 }
 $('#vector-form').addEventListener('submit', event => {
   event.preventDefault();
-  if (!requireAuth(publishMessage)) return;
+  if (!requireAuth(publishMessage) || !requireUsername()) return;
   const item = formItem();
   if (!item) return;
   state.items.push(item);
@@ -487,13 +575,9 @@ async function publish(item) {
 }
 
 $('#vector-publish').addEventListener('click', async event => {
-  if (!requireAuth(publishMessage)) return;
+  if (!requireAuth(publishMessage) || !requireUsername()) return;
   const item = formItem();
   if (!item) return;
-  if (item.author.includes('@')) {
-    $('#vector-status').textContent = 'Utilisez un pseudonyme public, pas une adresse e-mail.';
-    return;
-  }
   const button = event.currentTarget;
   button.disabled = true;
   button.textContent = 'PUBLICATION EN COURS…';

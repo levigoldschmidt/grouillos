@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Bibliothèque de silhouettes vectorielles pour les plans d'architecture.">
   <title>GROUILLOS — Bibliothèque vectorielle</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
   <script defer src="https://cdn.jsdelivr.net/npm/imagetracerjs@1.2.6/imagetracer_v1.2.6.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -24,8 +21,8 @@
       <button type="button" data-scale="200" aria-pressed="false">1:200</button>
       <button type="button" data-scale="500" aria-pressed="false">1:500</button>
     </div>
-    <div class="auth-controls"><button class="button" id="auth-open">Connexion</button><span id="auth-email" class="auth-email" hidden></span><button class="button" id="auth-logout" hidden>Déconnexion</button></div>
-    <button class="button" id="open-vectorizer">+ Ajouter</button>
+    <button class="button add-button" id="open-vectorizer">+ Ajouter</button>
+    <div class="auth-controls"><button class="button" id="auth-open">Connexion</button><button class="button" id="account-open" hidden>Compte</button></div>
   </header>
   <div class="layout">
     <aside class="sidebar">
@@ -58,7 +55,7 @@
     <input id="image-file" type="file" accept=".svg,image/svg+xml,image/png,image/jpeg" hidden>
     <p id="vector-status" class="helper" role="status"></p>
     <form id="vector-form">
-      <div class="form-grid"><label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100" placeholder="Ex. Personnage assis"></label><label class="field"><span>CATÉGORIE</span><select name="category" required><option value="personnages">Personnages</option><option value="arbres">Arbres</option><option value="nature">Nature</option><option value="feuilles">Feuilles</option><option value="mobilier">Mobilier</option></select></label><label class="field"><span>HAUTEUR RÉELLE <small>EN MÈTRES</small></span><input name="height" type="number" min="0.001" step="any" required placeholder="1.75"></label><label class="field"><span>PSEUDONYME PUBLIC <small>FACULTATIF</small></span><input name="author" maxlength="100" placeholder="Votre pseudonyme"></label></div>
+      <div class="form-grid"><label class="field"><span>NOM DE L'ÉLÉMENT</span><input name="name" required maxlength="100" placeholder="Ex. Personnage assis"></label><label class="field"><span>CATÉGORIE</span><select name="category" required><option value="personnages">Personnages</option><option value="arbres">Arbres</option><option value="nature">Nature</option><option value="feuilles">Feuilles</option><option value="mobilier">Mobilier</option></select></label><label class="field"><span>HAUTEUR RÉELLE <small>EN MÈTRES</small></span><input name="height" type="number" min="0.001" step="any" required placeholder="1.75"></label></div>
       <div class="modal-actions"><button type="button" id="vector-download" class="button button-outline">TÉLÉCHARGER ↓</button><button type="submit" class="button button-outline">AJOUTER TEMPORAIREMENT +</button><button type="button" id="vector-publish" class="button button-dark">PUBLIER DANS LA BIBLIOTHÈQUE ↗</button></div>
       <p class="helper">La publication est publique et permanente. L’ajout temporaire disparaît au rechargement.</p>
     </form>
@@ -71,10 +68,25 @@
       <button type="button" id="auth-signup-tab" role="tab" aria-selected="false">CRÉER UN COMPTE</button>
     </div>
     <form id="auth-form">
+      <label id="signup-username-field" class="field" hidden><span>PSEUDONYME PUBLIC</span><input type="text" name="username" autocomplete="nickname" maxlength="100"></label>
       <label class="field"><span>ADRESSE E-MAIL</span><input type="email" name="email" autocomplete="email" required></label>
       <label class="field"><span>MOT DE PASSE</span><input type="password" name="password" autocomplete="current-password" required></label>
       <p id="auth-feedback" class="helper" role="status" aria-live="polite"></p>
       <button id="auth-submit" class="button button-dark" type="submit">SE CONNECTER ↗</button>
+    </form>
+  </dialog>
+  <dialog id="account-dialog" class="modal auth-modal" aria-labelledby="account-title">
+    <div class="modal-head"><h2 id="account-title">Espace Compte</h2><button type="button" class="icon-button" data-close="account-dialog" aria-label="Fermer">×</button></div>
+    <dl class="specs">
+      <div><dt>Pseudonyme</dt><dd id="account-username"></dd></div>
+      <div><dt>Adresse e-mail</dt><dd id="account-email"></dd></div>
+      <div><dt>Compte créé le</dt><dd id="account-created"></dd></div>
+      <div><dt>Grouillos ajoutés</dt><dd id="account-count" role="status"></dd></div>
+    </dl>
+    <form id="account-username-form">
+      <label class="field"><span>MODIFIER LE PSEUDONYME PUBLIC</span><input name="username" type="text" autocomplete="nickname" maxlength="100" required></label>
+      <p id="account-feedback" class="helper" role="status" aria-live="polite"></p>
+      <div class="modal-actions"><button class="button" type="submit">Enregistrer</button><button class="button" id="auth-logout" type="button">Déconnexion</button></div>
     </form>
   </dialog>
 </body>
