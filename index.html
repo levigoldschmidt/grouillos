@@ -22,7 +22,7 @@
       <button type="button" data-scale="500" aria-pressed="false">1:500</button>
     </div>
     <button class="button add-button" id="open-vectorizer">+ Ajouter</button>
-    <div class="auth-controls"><button class="button" id="auth-open">Connexion</button><button class="button" id="account-open" hidden>Compte</button></div>
+    <div class="auth-controls"><button class="button" id="admin-import" hidden>Importer les SVG locaux</button><button class="button" id="auth-open">Connexion</button><button class="button" id="account-open" hidden>Compte</button><button class="admin-link" id="admin-open">Connexion Admin</button></div>
   </header>
   <div class="layout">
     <aside class="sidebar">
@@ -73,6 +73,15 @@
       <label class="field"><span>MOT DE PASSE</span><input type="password" name="password" autocomplete="current-password" required></label>
       <p id="auth-feedback" class="helper" role="status" aria-live="polite"></p>
       <button id="auth-submit" class="button button-dark" type="submit">SE CONNECTER ↗</button>
+    </form>
+  </dialog>
+  <dialog id="admin-dialog" class="modal auth-modal" aria-labelledby="admin-title">
+    <div class="modal-head"><h2 id="admin-title">Connexion Admin</h2><button type="button" class="icon-button" data-close="admin-dialog" aria-label="Fermer">×</button></div>
+    <form id="admin-form">
+      <label class="field"><span>ADRESSE E-MAIL</span><input type="email" name="email" autocomplete="email" required></label>
+      <label class="field"><span>MOT DE PASSE <small>(laisser vide pour un lien magique)</small></span><input type="password" name="password" autocomplete="current-password"></label>
+      <p id="admin-feedback" class="helper" role="status" aria-live="polite"></p>
+      <div class="modal-actions"><button class="button button-dark" type="submit" value="password">SE CONNECTER ↗</button><button class="button" type="submit" value="magic">LIEN MAGIQUE</button><button class="button" type="button" id="admin-google">GOOGLE</button></div>
     </form>
   </dialog>
   <dialog id="account-dialog" class="modal auth-modal" aria-labelledby="account-title">

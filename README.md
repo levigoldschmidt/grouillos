@@ -55,6 +55,14 @@ Pour vérifier ou reproduire cette configuration dans un autre projet :
 
    Ne créez pas de règles redondantes dans le projet existant : les règles PostgreSQL permissives se cumulent. Vérifiez qu'aucune autre règle n'autorise l'envoi anonyme dans Storage, et que les règles de lecture publique restent en place. Testez ensuite qu'un utilisateur connecté peut publier et qu'un visiteur anonyme ne peut pas insérer de ligne ni envoyer de fichier directement. Ces règles ne rendent pas privés les SVG existants.
 
+## Supabase : schéma, mode admin et import
+
+1. Exécutez [supabase/schema.sql](supabase/schema.sql) dans **SQL Editor** : il ajoute `svg_code`, `scale_1_width_cm`, `scale_1_height_cm` et `is_hidden`, crée le bucket public `grouillos-svg` et remplace les règles RLS (lecture publique des lignes `is_hidden = false` ; lecture, modification et suppression complètes pour `levi.goldschmidt@gmail.com`). Le bucket `svg-files` cité plus haut est remplacé par `grouillos-svg`.
+2. Site statique sans bundler : l'URL et la clé publiable restent dans `js/supabase-config.js` (équivalent de `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`).
+3. **Connexion Admin** (lien discret en haut à droite) : mot de passe, lien magique ou Google (à activer dans Authentication → Providers). Seul l'e-mail confirmé `levi.goldschmidt@gmail.com` active le mode admin ; la vraie protection est assurée par les règles RLS.
+4. Import des SVG locaux : bouton **Importer les SVG locaux** (visible en admin) ou `$env:SUPABASE_ADMIN_PASSWORD='...'; node scripts/import-svgs.mjs`. L'import est idempotent.
+5. Les boutons Copier / Télécharger n'apparaissent qu'au survol ou au focus d'une carte. En admin, chaque carte propose Masquer/Afficher, Supprimer (base + Storage, avec confirmation) et la taille 1:1 en cm (largeur et hauteur liées par le ratio du dessin).
+
 ## Ajouter des dessins durablement
 
 Placez le SVG dans `assets/svg/` puis ajoutez une entrée dans `data/grouillos.json`, avec un `id` unique, `name`, `category`, `file`, `realHeight` en mètres, et éventuellement `species`, `viewType`, `tags`. Les catégories sont `personnages`, `arbres`, `nature`, `feuilles` et `mobilier`. Le SVG doit avoir un `viewBox` valide et sa hauteur doit représenter la hauteur réelle du dessin, sans marge disproportionnée.

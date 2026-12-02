@@ -2,12 +2,13 @@ import { importOrVectorize } from './vectorizer.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './supabase-config.js';
 
 const $ = selector => document.querySelector(selector);
-const categories = { tous: 'Tous', personnages: 'Personnages', arbres: 'Arbres', nature: 'Nature', feuilles: 'Feuilles', mobilier: 'Mobilier' };
+const categories = { tous: 'Tous', personnages: 'Personnages', arbres: 'Arbres', nature: 'Nature', feuilles: 'Feuilles', mobilier: 'Mobilier', divers: 'Divers' };
 const state = { items: [], category: 'tous', query: '', scale: 100, selected: null, traced: null, renderUrls: [], heightOverrides: new Map() };
 const formatter = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 });
 const fmt = value => formatter.format(value);
 const svgNS = 'http://www.w3.org/2000/svg';
-const bucket = 'svg-files';
+const bucket = 'grouillos-svg';
+const ADMIN_EMAIL = 'levi.goldschmidt@gmail.com';
 const maxSvgBytes = 500000;
 const supabaseClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const loadStatus = { local: '', cloud: '' };
@@ -28,10 +29,18 @@ function notify(message) {
   toastTimer = setTimeout(() => toast.classList.remove('show'), 4500);
 }
 
+function isAdmin() {
+  const user = auth.session?.user;
+  return Boolean(user?.email && user.email_confirmed_at && user.email.trim().toLowerCase() === ADMIN_EMAIL);
+}
+
 function updateAuthUI() {
   const user = auth.session?.user;
   $('#auth-open').hidden = Boolean(user);
   $('#account-open').hidden = !user;
+  $('#admin-open').hidden = isAdmin();
+  $('#admin-import').hidden = !isAdmin();
+  document.body.classList.toggle('is-admin', isAdmin());
   if (!user && $('#account-dialog').open) $('#account-dialog').close();
 }
 
@@ -106,6 +115,7 @@ function setAuthMode(mode) {
 
 if (supabaseClient) {
   supabaseClient.auth.onAuthStateChange((event, session) => {
+    const wasAdmin = isAdmin();
     auth.session = session;
     auth.ready = true;
     updateAuthUI();
@@ -113,6 +123,15 @@ if (supabaseClient) {
       $('#auth-dialog').close();
       notify('Connexion réussie.');
     }
+    if (event === 'SIGNED_IN' && $('#admin-dialog').open) {
+      if (isAdmin()) {
+        $('#admin-dialog').close();
+        notify('Mode administrateur activé.');
+      } else {
+        $('#admin-feedback').textContent = 'Ce compte n’est pas autorisé en tant qu’administrateur.';
+      }
+    }
+    if (wasAdmin !== isAdmin()) setTimeout(() => loadCloud().catch(console.error));
   });
 } else {
   auth.ready = true;
@@ -232,12 +251,127 @@ function refreshCategories() {
     nav.append(button);
   }
 }
+function storagePath(svgUrlValue) {
+  const prefix = `/storage/v1/object/public/${bucket}/`;
+  const url = new URL(svgUrlValue);
+  return url.pathname.startsWith(prefix) ? decodeURIComponent(url.pathname.slice(prefix.length)) : '';
+}
+
+function requireAdmin() {
+  if (isAdmin()) return true;
+  notify('Action réservée à l’administrateur.');
+  return false;
+}
+
+async function setHidden(item, hidden) {
+  if (!requireAdmin()) return;
+  try {
+    const { data, error } = await getClient().from('grouillos').update({ is_hidden: hidden }).eq('id', item.id).select('id');
+    if (error) throw error;
+    if (!data?.length) throw new Error('Aucune ligne modifiée (droits Supabase ?).');
+    item.hidden = hidden;
+    notify(hidden ? 'Grouillo masqué pour le public.' : 'Grouillo affiché au public.');
+    render();
+  } catch (error) {
+    console.error(error);
+    notify(`Modification impossible : ${error.message}`);
+  }
+}
+
+async function deleteItem(item) {
+  if (!requireAdmin()) return;
+  if (!confirm(`Supprimer définitivement « ${item.name} » (base et fichier SVG) ?`)) return;
+  try {
+    const client = getClient();
+    if (item.path) {
+      const removed = await client.storage.from(bucket).remove([item.path]);
+      if (removed.error) throw removed.error;
+    }
+    const { data, error } = await client.from('grouillos').delete().eq('id', item.id).select('id');
+    if (error) throw error;
+    if (!data?.length) throw new Error('Aucune ligne supprimée (droits Supabase ?).');
+    state.items = state.items.filter(entry => entry !== item);
+    notify('Grouillo supprimé.');
+    render();
+  } catch (error) {
+    console.error(error);
+    notify(`Suppression impossible : ${error.message}`);
+  }
+}
+
+async function saveScale(item, widthCm, heightCm) {
+  if (!requireAdmin()) return;
+  if (![widthCm, heightCm].every(value => Number.isFinite(value) && value > 0)) {
+    notify('Les dimensions doivent être supérieures à zéro.');
+    return;
+  }
+  try {
+    const { data, error } = await getClient().from('grouillos')
+      .update({ scale_1_width_cm: widthCm, scale_1_height_cm: heightCm }).eq('id', item.id).select('id');
+    if (error) throw error;
+    if (!data?.length) throw new Error('Aucune ligne modifiée (droits Supabase ?).');
+    item.realHeight = heightCm / 100;
+    state.heightOverrides.delete(item.id);
+    notify('Taille 1:1 enregistrée.');
+    render();
+  } catch (error) {
+    console.error(error);
+    notify(`Enregistrement impossible : ${error.message}`);
+  }
+}
+
+function adminPanel(item, ratio) {
+  const panel = document.createElement('div');
+  panel.className = 'admin-panel';
+  panel.addEventListener('click', event => event.stopPropagation());
+  panel.addEventListener('keydown', event => event.stopPropagation());
+  const field = (label, value) => {
+    const wrap = document.createElement('label');
+    wrap.textContent = label;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '0.01';
+    input.step = 'any';
+    input.value = Math.round(value * 100) / 100;
+    wrap.append(input);
+    return [wrap, input];
+  };
+  const heightCm = item.realHeight * 100;
+  const [widthLabel, width] = field('L 1:1 (cm)', item.widthCm || heightCm * ratio);
+  const [heightLabel, height] = field('H 1:1 (cm)', heightCm);
+  width.addEventListener('input', () => { if (Number(width.value) > 0) height.value = Math.round(Number(width.value) / ratio * 100) / 100; });
+  height.addEventListener('input', () => { if (Number(height.value) > 0) width.value = Math.round(Number(height.value) * ratio * 100) / 100; });
+  const button = (label, handler) => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = label;
+    element.addEventListener('click', handler);
+    return element;
+  };
+  const save = button('Enregistrer', () => {
+    item.widthCm = Number(width.value);
+    saveScale(item, Number(width.value), Number(height.value));
+  });
+  const toggle = button(item.hidden ? 'Afficher' : 'Masquer', () => setHidden(item, !item.hidden));
+  const remove = button('Supprimer', () => deleteItem(item));
+  remove.className = 'danger';
+  const row = document.createElement('div');
+  row.className = 'admin-row';
+  row.append(toggle, save, remove);
+  const sizes = document.createElement('div');
+  sizes.className = 'admin-sizes';
+  sizes.append(widthLabel, heightLabel);
+  panel.append(sizes, row);
+  return panel;
+}
+
 function render() {
   for (const url of state.renderUrls) URL.revokeObjectURL(url);
   state.renderUrls = [];
   refreshCategories();
   const query = state.query.trim().toLocaleLowerCase('fr');
-  const items = state.items.filter(item => (state.category === 'tous' || item.category === state.category) &&
+  const cloudPaths = new Set(state.items.filter(item => item.origin === 'cloud').map(item => item.path));
+  const items = state.items.filter(item => !(item.origin === 'local' && cloudPaths.has(`${item.id}.svg`)) && (state.category === 'tous' || item.category === state.category) &&
     [item.name, categories[item.category], item.species, item.viewType, publicAuthor(item.author), ...(item.tags || [])].filter(Boolean).join(' ').toLocaleLowerCase('fr').includes(query));
   $('#empty').hidden = items.length > 0;
   const gallery = $('#gallery');
@@ -257,13 +391,30 @@ function render() {
     const name = document.createElement('p');
     name.className = 'card-name';
     name.textContent = item.name;
-    const button = document.createElement('button');
-    button.className = 'button card-copy';
-    button.textContent = 'Copier';
-    button.setAttribute('aria-label', `Copier ${item.name}`);
-    button.addEventListener('click', event => { event.stopPropagation(); copy(item, button); });
-    info.append(name, button);
+    const actions = document.createElement('div');
+    actions.className = 'card-actions';
+    const copyButton = document.createElement('button');
+    copyButton.className = 'card-action card-copy';
+    copyButton.textContent = 'Copier';
+    copyButton.setAttribute('aria-label', `Copier ${item.name}`);
+    copyButton.addEventListener('click', event => { event.stopPropagation(); copy(item, copyButton); });
+    const downloadButton = document.createElement('button');
+    downloadButton.className = 'card-action card-download';
+    downloadButton.textContent = 'Télécharger';
+    downloadButton.setAttribute('aria-label', `Télécharger ${item.name}`);
+    downloadButton.addEventListener('click', event => { event.stopPropagation(); download(item); });
+    actions.append(copyButton, downloadButton);
+    art.append(actions);
+    info.append(name);
     card.append(art, info);
+    if (item.hidden) {
+      card.classList.add('is-hidden-item');
+      const badge = document.createElement('span');
+      badge.className = 'badge-hidden';
+      badge.textContent = 'Masqué';
+      art.append(badge);
+    }
+    if (isAdmin() && item.origin === 'cloud') card.append(adminPanel(item, prepared.ratio));
     card.addEventListener('click', () => openDetail(item));
     card.addEventListener('keydown', event => {
       if (event.target === card && (event.key === 'Enter' || event.key === ' ')) {
@@ -499,9 +650,12 @@ function getClient() {
 async function loadCloud() {
   const data = [];
   const pageSize = 500;
+  const admin = isAdmin();
   for (let offset = 0; ; offset += pageSize) {
-    const result = await getClient().from('grouillos')
-      .select('id,created_at,name,category,real_height,svg_url,author,approved')
+    let query = getClient().from('grouillos')
+      .select('id,created_at,name,category,svg_url,svg_code,scale_1_width_cm,scale_1_height_cm,is_hidden');
+    if (!admin) query = query.eq('is_hidden', false);
+    const result = await query
       .order('created_at', { ascending: false }).order('id', { ascending: false })
       .range(offset, offset + pageSize - 1);
     if (result.error) throw new Error(`Lecture Supabase impossible : ${result.error.message}`);
@@ -509,19 +663,27 @@ async function loadCloud() {
     if (result.data.length < pageSize) break;
   }
   const results = await Promise.allSettled(data.map(async row => {
-    const height = Number(row.real_height);
-    if (!row.id || !row.name || !categories[row.category] || row.category === 'tous' || !Number.isFinite(height) || height <= 0 || !row.svg_url) {
+    const heightCm = Number(row.scale_1_height_cm);
+    if (!row.id || !row.name || !categories[row.category] || row.category === 'tous' || !Number.isFinite(heightCm) || heightCm <= 0 || !row.svg_url) {
       throw new Error('Contribution Supabase invalide.');
     }
     const url = new URL(row.svg_url);
     if (url.origin !== new URL(SUPABASE_URL).origin || !url.pathname.startsWith(`/storage/v1/object/public/${bucket}/`)) {
       throw new Error(`${row.name} : URL de stockage non autorisée.`);
     }
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`${row.name} : fichier inaccessible (${response.status}).`);
-    const source = await response.text();
+    let source = row.svg_code;
+    if (!source) {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${row.name} : fichier inaccessible (${response.status}).`);
+      source = await response.text();
+    }
     parseSvg(source);
-    return { id: row.id, name: row.name, category: row.category, realHeight: state.heightOverrides.get(row.id) ?? height, author: row.author || '', source, origin: 'cloud', tags: [] };
+    return {
+      id: row.id, name: row.name, category: row.category,
+      realHeight: state.heightOverrides.get(row.id) ?? heightCm / 100,
+      widthCm: Number(row.scale_1_width_cm) || 0, hidden: row.is_hidden === true,
+      path: storagePath(row.svg_url), author: '', source, origin: 'cloud', tags: []
+    };
   }));
   const errors = results.filter(result => result.status === 'rejected');
   errors.forEach(result => console.error(result.reason));
@@ -565,14 +727,92 @@ async function publish(item) {
   const upload = await storage.upload(path, blob, { contentType: 'image/svg+xml', upsert: false });
   if (upload.error) throw new Error(`Envoi du SVG non confirmé : ${upload.error.message}. Vérifiez le fichier ${path} dans Storage avant de réessayer.`);
   const { data: publicUrl } = storage.getPublicUrl(path);
+  const ratio = parseSvg(svg).box;
+  const heightCm = item.realHeight * 100;
   const { error } = await client.from('grouillos').insert({
-    id: item.id, name: item.name, category: item.category, real_height: item.realHeight,
-    svg_url: publicUrl.publicUrl, author: item.author || null, approved: true
+    id: item.id, name: item.name, category: item.category, svg_url: publicUrl.publicUrl, svg_code: svg,
+    scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * ratio[2] / ratio[3], is_hidden: false,
+    author: item.author || null
   });
   if (error) {
     throw new Error(`Enregistrement non confirmé : ${error.message}. Vérifiez la table et le fichier ${path} dans Storage avant de réessayer.`);
   }
 }
+
+async function importLocalSvgs() {
+  if (!requireAdmin()) return;
+  const button = $('#admin-import');
+  button.disabled = true;
+  try {
+    const client = getClient();
+    const storage = client.storage.from(bucket);
+    const existing = new Set(state.items.filter(item => item.origin === 'cloud').map(item => item.path));
+    let imported = 0, skipped = 0, failed = 0;
+    for (const item of state.items.filter(entry => entry.origin === 'local')) {
+      const path = `${item.id}.svg`;
+      if (existing.has(path)) { skipped++; continue; }
+      try {
+        const { box } = parseSvg(item.source);
+        const upload = await storage.upload(path, new Blob([item.source], { type: 'image/svg+xml' }), { contentType: 'image/svg+xml', upsert: true });
+        if (upload.error) throw upload.error;
+        const heightCm = item.realHeight * 100;
+        const { error } = await client.from('grouillos').insert({
+          id: crypto.randomUUID(), name: item.name, category: item.category,
+          svg_url: storage.getPublicUrl(path).data.publicUrl, svg_code: item.source,
+          scale_1_height_cm: heightCm, scale_1_width_cm: heightCm * box[2] / box[3], is_hidden: false
+        });
+        if (error) throw error;
+        imported++;
+        button.textContent = `Import… ${imported}`;
+      } catch (error) {
+        failed++;
+        console.error(item.id, error);
+      }
+    }
+    notify(`Import terminé : ${imported} ajouté(s), ${skipped} déjà présent(s), ${failed} en erreur.`);
+    await loadCloud();
+  } catch (error) {
+    console.error(error);
+    notify(`Import impossible : ${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Importer les SVG locaux';
+  }
+}
+
+$('#admin-import').addEventListener('click', importLocalSvgs);
+$('#admin-open').addEventListener('click', () => { $('#admin-feedback').textContent = ''; $('#admin-dialog').showModal(); });
+$('#admin-google').addEventListener('click', async () => {
+  try {
+    const { error } = await getClient().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: new URL('./', document.baseURI).href } });
+    if (error) throw error;
+  } catch (error) {
+    $('#admin-feedback').textContent = `Connexion Google impossible : ${error.message}`;
+  }
+});
+$('#admin-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const email = form.elements.email.value.trim().toLowerCase();
+  const password = form.elements.password.value;
+  const feedback = $('#admin-feedback');
+  if (email !== ADMIN_EMAIL) { feedback.textContent = 'Adresse non autorisée.'; return; }
+  try {
+    const client = getClient();
+    if (event.submitter?.value === 'magic' || !password) {
+      const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: new URL('./', document.baseURI).href } });
+      if (error) throw error;
+      feedback.textContent = 'Lien de connexion envoyé par e-mail.';
+    } else {
+      const { error } = await client.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    }
+  } catch (error) {
+    feedback.textContent = `Connexion impossible : ${error.message}`;
+  } finally {
+    form.elements.password.value = '';
+  }
+});
 
 $('#vector-publish').addEventListener('click', async event => {
   if (!requireAuth(publishMessage) || !requireUsername()) return;

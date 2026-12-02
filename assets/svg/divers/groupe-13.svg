@@ -1,0 +1,22 @@
+<svg width="100%" height="100%" viewBox="0 0 156 96" version="1.1" xmlns="http://www.w3.org/2000/svg" xml:space="preserve" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:1.5">
+  <rect x="0" y="0" width="156" height="96" fill="#FFFFFF" stroke="none" data-grouillos-background="true" />
+    <g transform="matrix(1,0,0,1,-1758.69539,-253.509691)">
+        <g transform="matrix(4.166667,0,0,4.166667,264.71409,-1789.10829)">
+            <g transform="matrix(0.1157,0,0,0.1157,201.992439,169.834293)">
+                <rect x="1354" y="2770" width="321" height="196" style="fill:#FFFFFF;stroke:#000000;stroke-width:1.63px" />
+            </g>
+            <g transform="matrix(0.1157,0,0,0.1157,201.934589,170.065693)">
+                <rect x="1408" y="2813" width="214" height="127" style="fill:#FFFFFF;stroke:#000000;stroke-width:1.63px" />
+            </g>
+            <g transform="matrix(0.1157,0,0,0.1157,201.934589,170.065693)">
+                <circle cx="1515" cy="2876.5" r="10.5" style="fill:#FFFFFF;stroke:#000000;stroke-width:1.63px" />
+            </g>
+            <g transform="matrix(0.1157,0,0,0.1157,201.934589,170.065693)">
+                <circle cx="1515" cy="2876.5" r="17.5" style="fill:none;stroke:#000000;stroke-width:1.63px" />
+            </g>
+            <g transform="matrix(0.090182,0,0,0.139768,240.593989,101.073366)">
+                <rect x="1508" y="2790" width="14" height="57" style="fill:#FFFFFF;stroke:#000000;stroke-width:1.61px" />
+            </g>
+        </g>
+    </g>
+</svg>
